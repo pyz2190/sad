@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "repo": "checkout",
+  "source": "dsh",
+  "event_id": "ev70",
+  "decision_id": "d70",
+  "kind": "received",
+  "occurred_at": "2026-12-19T07:00:00Z"
+}

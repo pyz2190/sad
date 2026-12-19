@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "request": "r8",
+  "epoch": 9,
+  "ruleset": "git-abc123",
+  "items": [
+    {
+      "decision_id": "d71",
+      "rule_id": "payment.retry",
+      "revision": 3,
+      "action": "apply",
+      "reason": "matched",
+      "ttl_ms": 5000,
+      "missing": [],
+      "evidence_ref": "review-41",
+      "text": "核对已确认可重试的事务边界，并运行锁竞争回归测试。"
+    }
+  ]
+}

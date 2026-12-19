@@ -1,0 +1,16 @@
+/bin/
+/tmp/
+/coverage.out
+*.test
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.DS_Store

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DevContext v1 event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "repo",
+    "source",
+    "event_id",
+    "decision_id",
+    "kind",
+    "occurred_at"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "repo": {
+      "$ref": "#/$defs/key"
+    },
+    "source": {
+      "$ref": "#/$defs/key"
+    },
+    "event_id": {
+      "$ref": "#/$defs/key"
+    },
+    "decision_id": {
+      "$ref": "#/$defs/key"
+    },
+    "kind": {
+      "enum": [
+        "eligible",
+        "retrieved",
+        "delivered",
+        "outcome_observed",
+        "received",
+        "exposed",
+        "adopted",
+        "invalidated"
+      ]
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "evidence_ref": {
+      "$ref": "#/$defs/key"
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$"
+    }
+  }
+}

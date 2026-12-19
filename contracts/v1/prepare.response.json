@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "request": "r7",
+  "epoch": 8,
+  "ruleset": "git-abc123",
+  "items": [
+    {
+      "decision_id": "d70",
+      "rule_id": "payment.retry",
+      "revision": 3,
+      "action": "caution",
+      "reason": "missing_fact",
+      "ttl_ms": 5000,
+      "missing": [
+        "runtime.db_engine"
+      ],
+      "evidence_ref": "review-41",
+      "text": "请核实当前集成测试的数据库引擎。"
+    }
+  ]
+}

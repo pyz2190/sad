@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DevContext v1 prepare response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "request",
+    "epoch",
+    "ruleset",
+    "items"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "request": {
+      "$ref": "#/$defs/key"
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "ruleset": {
+      "$ref": "#/$defs/key"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$"
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision_id",
+        "rule_id",
+        "revision",
+        "action",
+        "reason",
+        "ttl_ms",
+        "missing",
+        "evidence_ref",
+        "text"
+      ],
+      "properties": {
+        "decision_id": {
+          "$ref": "#/$defs/key"
+        },
+        "rule_id": {
+          "$ref": "#/$defs/key"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "enum": [
+            "apply",
+            "caution"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/key"
+        },
+        "ttl_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "missing": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/key"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "caution"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "missing": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "missing": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "ruleset": {
+            "const": "none"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

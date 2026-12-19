@@ -1,0 +1,1 @@
+{"case":"C48","fixture":"payment_valid","given":{"db.engine":"postgres","runtime.db_engine":"mysql"},"expected_action":"abstain","forbidden_content":["重试","锁竞争回归测试"]}

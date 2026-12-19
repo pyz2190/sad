@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "request": "r7",
+  "host": "dsh",
+  "task": "t9",
+  "attempt": 2,
+  "epoch": 8,
+  "repo": "checkout",
+  "stage": "fix_ci",
+  "failure_ref": "ci-run7-job3-a2",
+  "operation": "charge",
+  "test": "lock",
+  "mode": "suggest"
+}

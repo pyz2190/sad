@@ -1,0 +1,10 @@
+{
+  "path": "service/payment/charge.go",
+  "stage": "fix_ci",
+  "ci.job": "integration-test",
+  "error.code": "flaky_db_lock",
+  "retry_safe": "true",
+  "stack_tag": "retry_transaction",
+  "db.engine": "postgres",
+  "runtime.db_engine": "postgres"
+}
