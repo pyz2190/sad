@@ -2,16 +2,82 @@
 
 DevContext 根据故障现场和当前代码，判断一条团队经验能否用于本次任务。Go 引擎通过本地 CLI 提供统一协议，宿主保留工具执行和审批权限。
 
-## 认领开发任务
+[开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
 
-每人选一个分工，在对应 Issue 留言「我认领 X 号」，有权限时将自己设为 Assignee。领取后先读 [JSON v1](contracts/v1/) 和 [Go 公共类型](internal/domain/)，再从最新 `main` 建分支。PR 关联对应 Issue，整个分工验收完毕再关闭。
+**当前进度**　已提交 JSON v1 样例、Go 公共接口、三值匹配基线和插件测试进程。真实 CLI 目前只做输入校验，合法请求的响应中 `items` 为空数组。下文是五天开发计划，实际完成情况以各 Issue 的勾选项和实测记录为准。
 
-| 认领入口 | 负责范围 | 第一天交接 |
+## 开发方案
+
+四个人用同一个 `checkout` 支付故障联调。DSH 提取失败线索，调用本地 `devcontext prepare --json`。Go 引擎从受信 Git 提交读取规则，结合历史故障和当前工作区做三值判断。SQLite 保存事实版本、决策与反馈。宿主只展示允许交付的提示，执行操作仍由用户和宿主决定。
+
+### 认领开发任务
+
+点击下表对应的 Issue，留言「我认领 X 号」，有权限时将自己设为 Assignee。从最新 `main` 建分支。每天在 Issue 勾选已完成的任务，附上 PR、复现命令、脱敏证据和未完成项。整项验收后再关闭 Issue。
+
+| 认领入口 | 负责范围 | 主要交付 |
 | --- | --- | --- |
-| [1号-核心与协议](https://github.com/pyz2190/sad/labels/1%E5%8F%B7-%E6%A0%B8%E5%BF%83%E4%B8%8E%E5%8D%8F%E8%AE%AE) | `contracts/v1`、`cmd/devcontext`、`internal/{domain,builder,matcher,policy}`、`internal/app/prepare.go` | 联审 v1，复核匹配用例 |
-| [2号-存储与反馈](https://github.com/pyz2190/sad/labels/2%E5%8F%B7-%E5%AD%98%E5%82%A8%E4%B8%8E%E5%8F%8D%E9%A6%88) | `internal/{store,providers,gate,feedback}`、`internal/app/{propose,feedback}.go` | 受信提交读取和 SQLite 读写 |
-| [3号-宿主适配](https://github.com/pyz2190/sad/labels/3%E5%8F%B7-%E5%AE%BF%E4%B8%BB%E9%80%82%E9%85%8D) | `adapters/{dsh,codex,claude-code}` | 真实 DSH 探针和模拟进程回放 |
-| [4号-评测与实验](https://github.com/pyz2190/sad/labels/4%E5%8F%B7-%E8%AF%84%E6%B5%8B%E4%B8%8E%E5%AE%9E%E9%AA%8C) | `internal/evaluation`、`.devcontext`、`testdata`、CI 和实验脚本 | checkout 示例仓和旧原型向量来源 |
+| [1 号 · 核心引擎与协议](https://github.com/pyz2190/sad/issues/1) | `contracts/v1/`、`cmd/devcontext/`、`internal/{domain,builder,matcher,policy}/`、`internal/app/prepare.go` | JSON v1、Go 接口、事实归并、三值匹配、交付策略与 CLI 入口 |
+| [2 号 · 存储、准入与反馈](https://github.com/pyz2190/sad/issues/2) | `internal/{store,providers,gate,feedback}/`、`internal/app/{propose,feedback}.go` | 受信 Git、SQLite、现场采集、Value Gate、草稿、撤销与反例导出 |
+| [3 号 · 宿主适配与故障测试](https://github.com/pyz2190/sad/issues/3) | `adapters/dsh/`、`adapters/codex/`、`adapters/claude-code/` | DSH 真实接入、Codex Hook 和回放、Claude Code 事件映射、超时与取消 |
+| [4 号 · 评测与实验](https://github.com/pyz2190/sad/issues/4) | `internal/evaluation/`、`.devcontext/`、`testdata/`、CI 配置和实验脚本 | checkout 示例仓、L1 变更检查、L2 隔离复现、受保护分支 CI、对照实验与压测 |
+
+### 第 1 天 · 确认接口，验证真实 DSH
+
+上午用两小时共同核对 [JSON v1 请求、响应和事件](contracts/v1/) 与 [Go 公共类型](internal/domain/)。1 号提交确认后的版本，其余三人同步后并行开发。
+
+- **1 号和 4 号**核对旧原型 114 组匹配用例与 17 项单测的来源和预期。4 号把用例整理进 `testdata/`，准备含坏提交、修补提交和固定测试的 `checkout` 仓库。在 `payment.retry` 之外再放 4～5 条规则，让普通检索也能召回看似相关的干扰项。
+- **2 号**从受信分支固定提交读取规则，检查路径越界和符号链接。建好 `run`、`decision`、`fact_head`、`event`、`rule_index` 五张表并验证读写。
+- **3 号优先做真实 DSH 探针**。先用约 50 行 TypeScript 在 Cordis 中验证 `tools/result` 能取得失败输出、`agent/pre-step` 能启动本地进程、`agent.inject()` 的测试标记能在后续模型请求中看到。记录宿主版本和脱敏证据，再接[模拟 CLI](#插件联调)。
+
+**晚间交接**　目标是跑通 114 组匹配用例、演示 Git 和 SQLite 读写、让 DSH 调通模拟 CLI。原型文件未找到时，单列缺失项和已重建的测试范围。
+
+### 第 2 天 · 打通支付故障的端到端流程
+
+1 号隔离项目、历史故障、当前工作区、当前验证四类事实，按来源流和序号归并。2 号接入 Git、工作区和 CI 采集。3 号将 DSH 切到真实二进制，限制总等待时间为 300 ms，取消时终止子进程，丢弃迟到回包。
+
+4 号完成 L1 结构化条件求差并自动生成边界输入。放宽到 `service/` 时应找出购物车反例，新增 `maintenance` 时应列出新增命中，改宽 `hint` 时应逐行标红并使旧审批失效。L2 在隔离的 Docker 环境里用同一测试复现坏提交的目标失败，确认修补提交通过该测试和保护性回归。
+
+**晚间联调**　固定历史 CI 数据库为 PostgreSQL，保持其余前提成立。在 `suggest` 模式下只改变当前测试库，按顺序验证以下三步。
+
+| 当前库 | 预期判定与动作 | 在宿主中检查 |
+| --- | --- | --- |
+| 未知 | `UNKNOWN → caution` | 只询问数据库类型，不给重试步骤 |
+| PostgreSQL | `TRUE → apply` | 证据补齐后展示一次已审核的诊断建议 |
+| MySQL | `FALSE → abstain` | 记录旧决策失效，返回 `items: []`，不再提示重试 |
+
+### 第 3 天 · 补齐功能，晚间封板
+
+- **1 号**完成 `init`、`doctor`、主动查询 `query`（CP-03）和语义召回开关（AP-04）。查询详情重新鉴权，召回只增加候选。验证 `off` 停采集、`observe` 只记录、`suggest` 按预算交付。默认最多 3 条、共 800 Token，重复不发，超预算整条跳过。
+- **2 号**完成 Value Gate 准入、`propose` 和 `feedback`。IN-03 仅在授权并脱敏后可选用模型生成草稿。同步撤销后立即停用，受信同步超过 24 小时只允许预览，演示环境用逻辑时钟模拟过期。验证事件幂等和 [C48](testdata/payment/C48.jsonl) 脱敏导出。
+- **3 号**完成 Codex Hook 适配和协议回放、Claude Code 事件映射。用相同事实核对各宿主结论，分别记录真实运行、协议回放和仅完成映射的部分。
+- **4 号**将 `devcontext check --base <sha> --head <sha>` 接入受保护分支 CI。使用受信基准的检查器和既有反例评估候选，防止删测绕过检查。启动首批四组实验。
+
+### 第 4 天 · 复验故障，完成对照实验
+
+1～3 号按 [V1～V7 交叉复验清单](docs/handoff.md#第-4-天交叉复验) 检查超时、非法输出、伪造字段、诱导文本、跨仓越界、工作树私改、撤销后旧缓存和重复事件。4 号汇总证据，关键反例一旦误推就阻止发布。
+
+4 号选取 **8～12 个独立任务**，覆盖适用、相似但不适用、信息不足和无关场景。固定宿主、模型、初始代码、权限、时限和评分用例，每个任务随机安排四组顺序，组间清空会话和缓存。
+
+| 组别 | 实验条件 |
+| --- | --- |
+| A · 原生宿主 | 关闭额外经验，保留原有配置 |
+| B · 静态规则 | 将同源经验写入人工维护的规则文件 |
+| C · 普通检索 | 按词法相关性取 TopK，限定提示预算 |
+| D · DevContext | 复用 C 的候选召回与预算，增加事实核验、三值匹配和交付策略 |
+
+1 号协助 4 号在同机、单仓、单并发下测 **100 条规则的冷启动和热启动**。分别记录启动、读取、计算和返回耗时，保留超时样本。若本地 p95 超过 150 ms，排查进程启动、Git 读取及 SQLite 锁等待。
+
+**晚间归档**　每次运行保留 `manifest.json`、`cases.jsonl`、`decisions.jsonl`、`report.md`。报告列出各组分母、首份补丁通过率、误推、超时、额外 Token、返工时间和失败案例。公开前先脱敏。
+
+### 第 5 天 · 修复缺陷，排练答辩
+
+上午只修第 4 天发现的缺陷，复验后锁定演示分支和提交号。下午按[五分钟演示脚本](docs/handoff.md#五分钟演示)完整排练 2～3 次，依次展示纠错生成草稿、规则变宽检查、跨宿主复用、切库失效、反馈与撤销。最后在演示机桌面留一份可离线播放的连续录屏。
+
+### 协作与实现约定
+
+1. **协议由 1 号维护。** 每次让 AI 写代码前先读 `contracts/v1/*.json` 和 `internal/domain/*.go`。新增字段先在 Issue 说明用途、兼容性和样例，待 1 号同步更新契约、Go 类型和测试并合入 `main` 后，其他人再拉取。
+2. **独立写测试预期。** 边界生成器只生成输入。三值逻辑、先到序号 9 后到 7、`maintenance` 和 `hint` 变宽的预期由团队先确认。禁止用待测实现的输出生成答案。序号 9 过期后应保持未知，不能恢复 7。
+3. **固定依赖摘要和锁等待。** 规则或证明用 `watch_paths` 列出依赖文件，按文件内容计算 SHA-256，无需分析 Go AST。SQLite 启用 WAL，每个连接设置 `busy_timeout=50` ms。超时后记录脱敏诊断并跳过本轮，宿主继续运行。
 
 ## 快速验证
 
@@ -32,7 +98,7 @@ macOS 或 Linux 下可直接运行 `go run ./cmd/devcontext prepare --json < con
 {"v":1,"request":"r7","epoch":8,"ruleset":"none","items":[]}
 ```
 
-`items: []` 表示没有可交付建议，不代表验证通过。Git、SQLite、事实采集与完整策略接入前，真实 CLI 不会返回建议。基础 CI 只检查格式、构建、静态检查和 Go 测试。受信分支检查及宿主实测由对应 Issue 跟踪。
+`items: []` 只表示没有可交付建议。基础 CI 会检查格式、运行 `go vet` 和 Go 测试，并构建 CLI。受信分支检查及宿主实测由对应 Issue 跟踪。
 
 ### 插件联调
 
@@ -48,4 +114,3 @@ Get-Content -Raw -Encoding utf8 contracts/v1/prepare.request.json | node adapter
 
 - [匹配测试](internal/matcher/matcher_test.go) 固定了三值真值表、支付边界与按设计维度重建的 108 组矩阵。矩阵预期为 1 真、15 未知、92 假。原型 114 组和 17 项单测的原文件尚未导入，两组数量有重叠。
 - [C48](testdata/payment/C48.jsonl) 覆盖 [payment_valid](testdata/payment/payment_valid.json) 中的字段。历史库是 PostgreSQL，当前库是 MySQL 时必须弃权。当前只断言匹配与动作上限。接入交付链后还须检查正文中不出现禁止内容。
-- 第 2 天联调 `payment.retry`，第 3 天功能封板，第 4 天复验 V1–V7 和实验数据，第 5 天只修缺陷并排练。[交接和演示清单](docs/handoff.md) 记录共同验收口径。
