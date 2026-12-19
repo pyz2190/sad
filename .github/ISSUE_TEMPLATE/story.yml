@@ -1,0 +1,42 @@
+name: Backlog 用户故事
+description: 提出一个可以独立验收的用户场景，待维护者分诊后安排开发。
+labels: ["backlog", "story", "type:feature", "status:triage"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: 用户故事
+      placeholder: 作为……，我希望……，以便……
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围与归属
+      description: 建议归属的分工总单、涉及模块、优先级和关联需求编号。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 预期应由需求决定，至少覆盖一个正常场景和一个边界或失败场景。
+      value: |
+        - **Given** 预先具备的条件
+        - **When** 执行的操作
+        - **Then** 可观察、可断言的结果
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 前置条件
+      description: 列出前置 Issue 或需要人工确认的材料。分诊时在 GitHub 的 Blocked by 登记依赖，外部阻塞加 hold:external。
+      placeholder: 可独立开始
+  - type: textarea
+    id: verification
+    attributes:
+      label: 验证与交付
+      description: 说明复现步骤和交付证据，区分协议回放与真实环境。请勿粘贴原始会话、凭据和私密日志。
+    validations:
+      required: true

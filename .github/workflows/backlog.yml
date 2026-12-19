@@ -1,0 +1,90 @@
+name: Backlog status
+
+on:
+  workflow_dispatch:
+  issues:
+    types: [assigned, unassigned, closed, reopened, labeled, unlabeled]
+
+permissions:
+  issues: write
+
+# Each run recomputes the current state, including all downstream tasks.
+concurrency:
+  group: backlog-status
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.issue.labels.*.name, 'backlog') &&
+       (!github.event.label || github.event.label.name == 'hold:external' ||
+        github.event.label.name == 'status:ready'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reconcile Backlog labels without checking out repository code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          owner, name = repo.split("/")
+          query = """
+          query($owner: String!, $name: String!, $cursor: String) {
+            repository(owner: $owner, name: $name) {
+              issues(first: 50, after: $cursor, labels: ["backlog"]) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  number state
+                  assignees(first: 1) { totalCount }
+                  labels(first: 50) { totalCount nodes { name } }
+                  blockedBy(first: 50) { totalCount nodes { state stateReason } }
+                }
+              }
+            }
+          }
+          """
+
+          def target(issue, labels):
+              if issue["state"] == "CLOSED":
+                  return None
+              if ("status:triage" in labels or
+                  sum(s.startswith("type:") for s in labels) != 1 or
+                  sum(s.startswith("priority:") for s in labels) != 1 or
+                  not any(s.startswith("area:") for s in labels)):
+                  return "status:triage"
+              deps = issue["blockedBy"]
+              if ("hold:external" in labels or deps["totalCount"] != len(deps["nodes"]) or
+                  any(d["state"] != "CLOSED" or d["stateReason"] != "COMPLETED"
+                      for d in deps["nodes"])):
+                  return "status:blocked"
+              return "status:in-progress" if issue["assignees"]["totalCount"] else "status:ready"
+
+          def sync(issue):
+              number = issue["number"]
+              labels = {s["name"] for s in issue["labels"]["nodes"]}
+              if "backlog" not in labels or len(labels) != issue["labels"]["totalCount"]:
+                  raise ValueError(f"Incomplete labels for #{number}")
+              old = labels & {"status:triage", "status:blocked", "status:in-progress", "status:ready"}
+              new = target(issue, labels)
+              api = f"repos/{repo}/issues/{number}/labels"
+              if new and new not in old:
+                  subprocess.run(["gh", "api", "--silent", api, "-f", f"labels[]={new}"], check=True)
+              for stale in old - {new}:
+                  subprocess.run(["gh", "api", "--silent", "-X", "DELETE", f"{api}/{stale}"], check=True)
+              print(f"#{number} {new or 'closed'}")
+
+          args = ["gh", "api", "graphql", "-f", "query="+query, "-f", "owner="+owner, "-f", "name="+name]
+          cursor = []
+          while True:
+              page = json.loads(subprocess.check_output(args + cursor))["data"]["repository"]["issues"]
+              for issue in page["nodes"]:
+                  sync(issue)
+              if not page["pageInfo"]["hasNextPage"]:
+                  break
+              cursor = ["-f", "cursor="+page["pageInfo"]["endCursor"]]

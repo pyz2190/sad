@@ -2,9 +2,15 @@
 
 DevContext 根据故障现场和当前代码，判断一条团队经验能否用于本次任务。Go 引擎通过本地 CLI 提供统一协议，宿主保留工具执行和审批权限。
 
-[开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
+[Backlog](docs/backlog.md) · [开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
 
 **当前进度**　已提交 JSON v1 样例、Go 公共接口、三值匹配基线和插件测试进程。真实 CLI 目前只做输入校验，合法请求的响应中 `items` 为空数组。下文是五天开发计划，实际完成情况以各 Issue 的勾选项和实测记录为准。
+
+## Backlog
+
+[可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) · [进行中](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ain-progress) · [已阻塞](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ablocked%20sort%3Acreated-asc) · [已完成](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aclosed%20reason%3Acompleted) · [五天里程碑](https://github.com/pyz2190/sad/milestone/1)
+
+本轮按 [24 条用户故事和 2 项工程任务](docs/backlog.md#五天交付清单) 跟踪。先[认领分工](#认领开发任务)，再从[本组可认领项](docs/backlog.md#从自己的分工开始)选取子任务。每项都列出前置依赖、Given / When / Then 验收标准和交付证据。
 
 ## 开发方案
 
@@ -12,7 +18,7 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 ### 认领开发任务
 
-点击下表对应的 Issue，留言「我认领 X 号」，有权限时将自己设为 Assignee。从最新 `main` 建分支。每天在 Issue 勾选已完成的任务，附上 PR、复现命令、脱敏证据和未完成项。整项验收后再关闭 Issue。
+在下表的分工总单留言「我认领 X 号」，有权限时将自己设为 Assignee。开工时在具体子任务上登记负责人，从最新 `main` 建分支。PR 关联并关闭已验收的子任务，每天在总单同步进度。整组验收后再关闭总单。
 
 | 认领入口 | 负责范围 | 主要交付 |
 | --- | --- | --- |
