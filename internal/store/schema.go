@@ -7,11 +7,12 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version written by Migrate.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 var migrations = []string{
 	schemaV1,
 	schemaV2,
+	schemaV3,
 }
 
 const schemaV1 = `
@@ -134,6 +135,30 @@ CREATE TABLE proposal_gate (
 );
 
 CREATE INDEX proposal_gate_fingerprint ON proposal_gate(repo_id, fingerprint);
+`
+
+const schemaV3 = `
+CREATE TABLE repo_state (
+	repo_id TEXT PRIMARY KEY,
+	paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+	active_commit TEXT NOT NULL DEFAULT '',
+	ruleset_digest TEXT NOT NULL DEFAULT '',
+	synced_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE rule_state (
+	repo_id TEXT NOT NULL,
+	rule_id TEXT NOT NULL,
+	revision INTEGER NOT NULL CHECK (revision >= 0),
+	rule_digest TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
+	commit_sha TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (repo_id, rule_id, revision, rule_digest)
+);
+
+CREATE UNIQUE INDEX rule_state_one_active ON rule_state(repo_id, rule_id) WHERE state = 'active';
 `
 
 // Migrate applies pending schema migrations in order. It is idempotent and
