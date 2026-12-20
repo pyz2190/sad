@@ -28,6 +28,9 @@ var (
 	ErrRuleFormat = errors.New("store: invalid rule manifest")
 	// ErrRulesMissing means the trusted commit has no rules manifest.
 	ErrRulesMissing = errors.New("store: trusted rules manifest is missing")
+	// ErrEvidenceMissing means a proposed evidence path is not a regular file
+	// in the pinned trusted commit.
+	ErrEvidenceMissing = errors.New("store: evidence is missing from the trusted commit")
 )
 
 const sqliteBusy = 5
