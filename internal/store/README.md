@@ -8,7 +8,8 @@
   `busy_timeout(50)`；写事务使用 immediate 锁。
 - `Migrate(ctx)` 用 `PRAGMA user_version` 管理迁移，在写事务内复核版本，
   重复执行或并发启动都是幂等的。
-- 表：`run`、`decision`、`fact_head`、`event`、`rule_index`。
+- 表：`run`、`decision`、`fact_head`、`event`、`rule_index`，以及迁移 v2/v3
+  增加的 `draft`、`proposal_gate`、`repo_state`、`rule_state`。
 - 写锁等待超过 50 ms 时返回 `ErrBusy`，事务回滚并调用脱敏诊断回调
   （只含 operation / table / code / waited_ms）。调用方应跳过本轮，下一次请求再试。
 - `PutFactHead` 只接受更大的 `sequence`；`InsertEvent` 按

@@ -77,7 +77,10 @@ func TestMigrateCreatesSchemaAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newMigratedTest(t)
 
-	want := []string{"decision", "draft", "event", "fact_head", "proposal_gate", "rule_index", "run"}
+	want := []string{
+		"decision", "draft", "event", "fact_head", "proposal_gate",
+		"repo_state", "rule_index", "rule_state", "run",
+	}
 	if got := tableNames(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables = %v, want %v", got, want)
 	}
@@ -538,8 +541,8 @@ func TestMigrationBusyLeavesNoPartialSchema(t *testing.T) {
 	if err := waiter.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate after release: %v", err)
 	}
-	if got := tableNames(t, waiter); len(got) != 7 {
-		t.Fatalf("tables after retry = %v, want seven tables", got)
+	if got := tableNames(t, waiter); len(got) != 9 {
+		t.Fatalf("tables after retry = %v, want nine tables", got)
 	}
 }
 
