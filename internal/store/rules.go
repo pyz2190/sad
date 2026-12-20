@@ -59,6 +59,29 @@ type conditionDocument struct {
 	Values []string `json:"values"`
 }
 
+// RuleSpec is the JSON shape of one rule in a trusted manifest or proposal.
+type RuleSpec = ruleDocument
+
+// ConditionSpec is the JSON shape of one rule condition.
+type ConditionSpec = conditionDocument
+
+// DomainRule converts the spec without validation or digest computation.
+func (doc RuleSpec) DomainRule() domain.Rule { return doc.rule() }
+
+// BuildRule normalizes, validates and computes the digest for one rule spec.
+func BuildRule(spec RuleSpec) (domain.Rule, error) {
+	rule := normalizeRule(spec.rule())
+	if err := validateRule(rule); err != nil {
+		return domain.Rule{}, err
+	}
+	digest, err := digestRule(rule)
+	if err != nil {
+		return domain.Rule{}, err
+	}
+	rule.Digest = digest
+	return rule, nil
+}
+
 func (doc ruleDocument) rule() domain.Rule {
 	conditions := func(in []conditionDocument) []domain.Condition {
 		if in == nil {
@@ -101,19 +124,14 @@ func decodeRuleManifest(raw []byte) ([]domain.Rule, error) {
 	rules := make([]domain.Rule, 0, len(manifest.Rules))
 	seen := make(map[string]bool, len(manifest.Rules))
 	for i, doc := range manifest.Rules {
-		rule := normalizeRule(doc.rule())
-		if err := validateRule(rule); err != nil {
+		rule, err := BuildRule(doc)
+		if err != nil {
 			return nil, fmt.Errorf("%w: rule %d: %w", ErrRuleFormat, i, err)
 		}
 		if seen[rule.ID] {
 			return nil, fmt.Errorf("%w: duplicate rule id %q", ErrRuleFormat, rule.ID)
 		}
 		seen[rule.ID] = true
-		digest, err := digestRule(rule)
-		if err != nil {
-			return nil, fmt.Errorf("%w: digest rule %q: %v", ErrRuleFormat, rule.ID, err)
-		}
-		rule.Digest = digest
 		rules = append(rules, rule)
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })

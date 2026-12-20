@@ -49,6 +49,39 @@ func NewGitRuleStore(policy *TrustPolicy, opts ...GitRuleStoreOption) *GitRuleSt
 
 var _ domain.RuleStore = (*GitRuleStore)(nil)
 
+// VerifyEvidence checks that every evidence reference is a clean,
+// repository-relative path to a regular file in the pinned trusted commit.
+// The working tree and other repositories are never consulted.
+func (s *GitRuleStore) VerifyEvidence(ctx context.Context, ref domain.TrustedRef, evidence []string) error {
+	repo, err := s.policy.match(ref)
+	if err != nil {
+		return err
+	}
+	if err := s.verifyAnchor(ctx, repo); err != nil {
+		return err
+	}
+	if len(evidence) == 0 {
+		return nil
+	}
+	tree, err := s.listTree(ctx, repo.Root, repo.Commit)
+	if err != nil {
+		return err
+	}
+	for _, path := range evidence {
+		if err := validateRepoPath(path); err != nil {
+			return fmt.Errorf("%w: %v", ErrUnsafePath, err)
+		}
+		entry, ok := tree[path]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrEvidenceMissing, path)
+		}
+		if !isRegularFile(entry) {
+			return fmt.Errorf("%w: evidence path is not a regular file", ErrUnsafePath)
+		}
+	}
+	return nil
+}
+
 // Load authorizes ref against the local policy, verifies the pinned commit is
 // reachable from the authorized branch, then returns rules read from the Git
 // object tree. The working tree and current branch are never read.

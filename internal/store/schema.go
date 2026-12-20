@@ -7,10 +7,11 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version written by Migrate.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 var migrations = []string{
 	schemaV1,
+	schemaV2,
 }
 
 const schemaV1 = `
@@ -99,6 +100,40 @@ CREATE TABLE rule_index (
 	indexed_at TEXT NOT NULL,
 	PRIMARY KEY (repo_id, commit_sha, parser_version, rule_id)
 );
+`
+
+const schemaV2 = `
+CREATE TABLE draft (
+	id TEXT PRIMARY KEY,
+	repo_id TEXT NOT NULL,
+	fingerprint TEXT NOT NULL,
+	project TEXT NOT NULL,
+	failure TEXT NOT NULL,
+	operation TEXT NOT NULL,
+	summary TEXT NOT NULL,
+	rule_json TEXT NOT NULL,
+	source_kind TEXT NOT NULL,
+	source_ref TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('pending_review', 'approved', 'rejected')),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX draft_fingerprint ON draft(repo_id, fingerprint);
+CREATE INDEX draft_status ON draft(repo_id, status);
+
+CREATE TABLE proposal_gate (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	repo_id TEXT NOT NULL,
+	fingerprint TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	duplicate_of TEXT NOT NULL,
+	draft_id TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE INDEX proposal_gate_fingerprint ON proposal_gate(repo_id, fingerprint);
 `
 
 // Migrate applies pending schema migrations in order. It is idempotent and
