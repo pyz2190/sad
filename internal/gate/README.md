@@ -75,4 +75,22 @@
 - 演示逻辑时钟必须显式设置 `DEVCONTEXT_DEMO=1` 和
   `DEVCONTEXT_DEMO_NOW=<RFC3339>`，再调用 `ClockFromEnv()` 或
   `NewDeliveryGateFromEnv`。`GitRuleStore` 的信任检查从不读取这两个变量；
-  它们只影响交付新鲜度，不能把未授权提交变成受信提交。
+ 它们只影响交付新鲜度，不能把未授权提交变成受信提交。
+
+## 可选模型辅助起草
+
+- `app.AssistDraft` 默认 `Drafter == nil`，不调用模型；只有同时提供 drafter 和
+  显式 `Authorize: true` 才调用。`Authorize: false`（包括授权撤回）与
+  `Drafter == nil` 路径都不会发起调用。
+- `BuildModelInput` 只发送白名单字段：project / failure / operation / summary、
+  rule id / kind / risk / suite / hint / conditions / no_exclusions_confirmed。
+  owner、source ref、evidence、watch paths、repo id 与 fingerprint 不发送。
+  自由文本中的邮箱、URL、IPv4、用户目录、Bearer / 密码 / token 键值对及长 token
+  会先替换为占位符，并折叠空白、截断到 512 个字符。
+- 模型输出只能包含 `hint`、`include_all`、`include_any`、`exclude_any`；
+  `DecodeSuggestion` 关闭字段集合，`authorized`、`verified`、`status` 等字段会被拒绝。
+  `ApplySuggestion` 只替换 hint 与条件组，保留负责人、证据、suite、watch paths、
+  revision、expiry、排除确认等字段并重新校验操作符与可执行内容。
+- 模型失败或建议非法时返回原因 `model_failed` / `invalid_suggestion`，原草稿保持
+  `pending_review` 且仍可编辑；成功时也仍为 `pending_review`，不会自动批准或进入
+  正式 `rule_index`。只有 pending_review 草稿允许调用模型。
