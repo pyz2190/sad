@@ -57,3 +57,22 @@
 
 查重键为 `sha256(project, failure, operation, summary)`（忽略大小写与多余空白），
 只保存摘要与结果，不保存被拒绝/噪声项的正文。`proposal_gate` 表可用于计数与审计。
+
+## 撤销、暂停与离线有效期
+
+- `DeliveryGate.Sync(ctx, repoID)` 从当前 `TrustPolicy` 取固定提交，经
+  `GitRuleStore.Load` 读取后调用 `Store.ActivateRules`，在一个事务内切换
+  `repo_state` 与 `rule_state`。规则集中不再出现的旧修订标为 `revoked`，
+  已被撤销的修订不能再次激活（`ErrRevokedRevision`）；切换失败全部回滚。
+- `SetPaused(ctx, repoID, true)` 立即阻止正文，且后续同步不会清除本机暂停。
+- `DeliveryGate.Check` 的优先级：`not_synced` / `paused` / `not_current` /
+  `not_active` / `revoked` 都返回 `blocked`（无正文、无预览）；
+  距上次受信同步严格超过 24 小时返回 `preview_only/stale_sync`
+  （`AllowText=false`、`AllowPreview=true`）；恰好 24 小时仍允许交付。
+- 离线期间无法得知远端撤销；已知撤销需要下一次受信同步，超过 24 小时后本地
+  旧规则自动降为只预览。工作树私改、旧 `rule_index` 与损坏缓存均不能绕过活动
+  状态检查。
+- 演示逻辑时钟必须显式设置 `DEVCONTEXT_DEMO=1` 和
+  `DEVCONTEXT_DEMO_NOW=<RFC3339>`，再调用 `ClockFromEnv()` 或
+  `NewDeliveryGateFromEnv`。`GitRuleStore` 的信任检查从不读取这两个变量；
+  它们只影响交付新鲜度，不能把未授权提交变成受信提交。
