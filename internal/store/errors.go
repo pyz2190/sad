@@ -19,6 +19,15 @@ var (
 	ErrSchemaTooNew = errors.New("store: database schema is newer than this binary")
 	// ErrIndexCorrupt means the persisted rule index is internally inconsistent.
 	ErrIndexCorrupt = errors.New("store: rule index is corrupt")
+	// ErrUntrusted means trust information is missing or not authorized.
+	ErrUntrusted = errors.New("store: trust information is missing or not authorized")
+	// ErrUnsafePath means a rule references a path outside the trusted tree or
+	// through a symlink, submodule or non-regular entry.
+	ErrUnsafePath = errors.New("store: unsafe repository path")
+	// ErrRuleFormat means a trusted rule manifest is malformed.
+	ErrRuleFormat = errors.New("store: invalid rule manifest")
+	// ErrRulesMissing means the trusted commit has no rules manifest.
+	ErrRulesMissing = errors.New("store: trusted rules manifest is missing")
 )
 
 const sqliteBusy = 5
