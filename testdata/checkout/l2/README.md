@@ -1,11 +1,17 @@
 # testdata/checkout/l2 · US-11（#16）L2 隔离复现
 
-本目录交付 DevContext #16（US-11）的 L2 隔离复现。当前包含**正常复现**脚本
-`run-repro.ps1`：复用 `testdata/checkout/generate.ps1`（#9 固定）从空目录生成的
-独立样例仓库，核对坏版 `9390f8f48b59d9f79f5d6cbb950dc50084ceb614` 与修补版
-`d26821896b401d8ad912059d9e6d8715464bcdd3` 中的固定测试 SHA-256（两份都通过才启动
-Docker），然后各用**一个一次性 Docker 容器**运行同一套固定测试
-`go test -count=1 -v ./...`，按 `testdata/checkout/expected.md` 判定。
+本目录交付 DevContext #16（US-11）的 L2 隔离复现，包含三个脚本：
+
+- `run-repro.ps1` · **正常复现**：坏版失败、修补版通过、判定 `PASS`（见第 2 轮实测记录）。
+- `run-invalid-env.ps1` · **负向 · 环境损坏**：容器内 Go 缓存不可写，预期判定 `INVALID`。
+- `run-inconclusive.ps1` · **负向 · 证据不足**：固定测试及其执行不变，仅从判定输入移除坏版
+  目标断言证据，预期判定 `INCONCLUSIVE`。
+
+三个脚本复用 `testdata/checkout/generate.ps1`（#9 固定）从空目录生成的独立样例仓库，核对
+坏版 `9390f8f48b59d9f79f5d6cbb950dc50084ceb614` 与修补版
+`d26821896b401d8ad912059d9e6d8715464bcdd3` 中的固定测试 SHA-256（两份都通过才启动 Docker），
+然后各用**一个一次性 Docker 容器**运行同一套固定测试 `go test -count=1 -v ./...`，按
+`testdata/checkout/expected.md` 判定。负向场景都不允许返回 `PASS`。
 
 ## 容器与隔离约束
 
@@ -35,6 +41,40 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
 坏版失败输出必须含 `committed=0 attempts=1`（只尝试一次、零提交）；出现
 `no tests to run` 或编译错误一律不算通过（见 `expected.md` 的失败标识区分）。
 
+## 负向场景脚本
+
+两个负向脚本复用 `run-repro.ps1` 的固定输入（坏版/修补版提交、固定测试 SHA-256、镜像摘要
+都是脚本内常量）和隔离约束，判定退出码同为 0=`PASS`、1=`INVALID`、2=`INCONCLUSIVE`，但
+**都不允许返回 `PASS`**。
+
+### run-invalid-env.ps1 · 环境损坏 → INVALID
+
+在 `run-repro.ps1` 的容器参数之外，把一个空目录以只读方式挂载到容器内全部 Go 缓存位置
+（`/tmp/gocache`、`/tmp/gomodcache`、`/tmp/gopath`），固定测试、测试文件与容器命令
+（`go test -count=1 -v ./...`）不变。判定规则：
+
+- `INVALID`（退出码 1）：固定测试 SHA-256 不符、docker 报错，或某版本没有任何 `=== RUN`
+  行且 go 退出码非 0（环境/编译错误）。预期结果：两版都在写缓存时失败（
+  `failed to initialize build cache at /tmp/gocache: ... read-only file system`），
+  判定 `INVALID`。
+- `INCONCLUSIVE`（退出码 2）：破坏未生效——某版本在只读缓存下仍然跑出了 `=== RUN`，或 go
+  退出 0 且没有运行任何测试。此时场景前提无法确认，绝不能算 `PASS`。
+
+### run-inconclusive.ps1 · 证据不足 → INCONCLUSIVE
+
+固定测试及其执行**完全不变**（同一套测试、同一容器命令、同一镜像与挂载方式）；唯一差异是
+判定输入：坏版测试输出先被缩减为结构化测试结果行（`=== RUN`、`--- PASS`、`--- FAIL`、
+`PASS`、`FAIL`、`ok`），坏版目标断言证据（`CHECKOUT_LOCK_CONTENTION` 与
+`committed=0 attempts=1`）因此从判定输入中移除。原始日志原样保留在
+`bad/test.out.log`，被过滤后的判定输入另存为 `bad/test.judgment-filtered.log` 以便复核。
+判定逻辑仍**要求**目标断言证据，因此：
+
+- `INCONCLUSIVE`（退出码 2）：结构化检查全部通过（坏版退出 1、全量输出唯一 `--- FAIL`
+  归属 `TestChargeRetriesLockContention`；修补版退出 0、无 `--- FAIL`；四项保护性回归与
+  `ExampleCharge` 逐名通过），但判定输入中缺少目标断言证据。
+- `INVALID`（退出码 1）：出现任何与预期矛盾的证据（退出码、失败集合、回归标识等不符）。
+- 绝不允许 `PASS`：没有目标断言证据时，坏版失败不能被当作验收通过。
+
 ## 复跑命令（PowerShell）
 
 ```powershell
@@ -52,14 +92,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.p
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-repro.ps1 -SampleRepo $sample
 # 期望退出码 0，Verdict: PASS；日志与 summary.txt 在 %TEMP%\checkout-l2-run\run-*\{bad,fixed}\
 
-# 3. 清理（由人工执行；脚本自身从不删除 RunRoot 内容）
+# 3. 负向 · 环境损坏（容器内 Go 缓存只读挂载，go test 无法写编译缓存）
+powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-invalid-env.ps1 -SampleRepo $sample
+# 期望退出码 1，Verdict: INVALID；两版容器退出码均为 1，错误为 failed to initialize build cache；
+# 日志与 summary.txt 在 %TEMP%\checkout-l2-invalid\run-*\{bad,fixed}\
+
+# 4. 负向 · 证据不足（固定测试及其执行不变，仅从判定输入移除坏版目标断言证据）
+powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-inconclusive.ps1 -SampleRepo $sample
+# 期望退出码 2，Verdict: INCONCLUSIVE；坏版退出 1、修补版退出 0，但判定输入缺少
+# CHECKOUT_LOCK_CONTENTION / committed=0 attempts=1；日志在 %TEMP%\checkout-l2-inconclusive\run-*\
+
+# 5. 清理（由人工执行；脚本自身从不删除 RunRoot 内容）
 Remove-Item -LiteralPath $sample -Recurse -Force
 Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-run') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-invalid') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-inconclusive') -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
-提交与镜像不可覆盖：`run-repro.ps1` 不再接受 `-BadSha`/`-FixedSha`/`-Image`/`-TestSha256`
-参数，四个值固定为 #9 的 `9390f8f…`、`d268218…`、测试 SHA `14745e05…` 与摘要
-`1699c10…e052`；只有 `-SampleRepo` 与 `-RunRoot` 可指定。
+提交与镜像不可覆盖：三个脚本都不接受 `-BadSha`/`-FixedSha`/`-Image`/`-TestSha256` 参数，
+四个值固定为 #9 的 `9390f8f…`、`d268218…`、测试 SHA `14745e05…` 与摘要 `1699c10…e052`；
+只有 `-SampleRepo` 与 `-RunRoot` 可指定。
 
 ## 第 2 轮实测记录（脱敏，正常复现复跑）
 
@@ -87,7 +139,56 @@ SHA 常量的临时副本复跑，两份 SHA 均不符 → 不启动 Docker，�
 仓库标准验证入口（本轮）：`gofmt`、`go vet ./...`、`go test -count=1 ./...`（不带命名
 计数）、`go build ./...`、`git diff --check`，全部通过。
 
+## 第 3 轮实测记录（脱敏，两个负向场景）
+
+实测环境：Windows，PowerShell 5.1，Docker 29.6.1，镜像
+`golang@sha256:1699c10…e052`（linux/amd64，`--pull=never`，本机已预置）。样例为
+`%TEMP%\checkout-sample`（与第 2 轮同一份生成仓库，坏版/修补版提交与固定测试
+SHA-256 `14745e05…` 在两份导出中均核对一致后才进容器）。本轮基线 dev
+`e1fa1e1a2d747fcb5c34b84451a7f013ee34d86d`；负向脚本提交
+`72722fcc3ed14f185637985d9cf30d6f554fb406`
+（`test(checkout): add L2 negative scenarios for US-11 (#16)`）。
+
+### 场景 1 · 环境损坏 → INVALID（脚本 `run-invalid-env.ps1`）
+
+改动：在正常复现的容器参数之外，把一个空目录以只读方式挂载到 `/tmp/gocache`、
+`/tmp/gomodcache`、`/tmp/gopath`；固定测试、测试文件与容器命令
+`go test -count=1 -v ./...` 不变。
+
+| 版本 | 容器内命令 | 实测容器退出码 | 实测证据（`run-20261222T101039-c61e3649`） |
+| --- | --- | --- | --- |
+| 坏版 | `go test -count=1 -v ./...` | 1 | 无任何 `=== RUN`；`failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system` |
+| 修补版 | `go test -count=1 -v ./...` | 1 | 同上，同一缓存写入错误 |
+
+脚本判定 `INVALID`、实测退出码 **1**。判定依据：两版都没有运行任何测试且 go 退出码非 0，
+属于环境/编译错误而非测试失败——证据与正常复现预期矛盾，按 `expected.md`“编译失败或环境
+错误不是验收通过”记录 `INVALID`。两种场景均未返回 `PASS`。
+
+### 场景 2 · 证据不足 → INCONCLUSIVE（脚本 `run-inconclusive.ps1`）
+
+改动：**固定测试及其执行完全不变**（同一套测试、同一容器命令、同一镜像与挂载）；唯一差异
+是判定输入——坏版测试输出先缩减为结构化测试结果行（`=== RUN`/`--- PASS`/`--- FAIL`/
+`PASS`/`FAIL`/`ok`），目标断言证据从判定输入移除；原始日志原样保留，被过滤输入另存
+`bad/test.judgment-filtered.log`。核验：原始坏版日志各含 1 处
+`CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1`，过滤后的判定输入中均为 0 处。
+
+| 版本 | 容器内命令 | 实测容器退出码 | 实测证据（`run-20261222T101026-c5836df9`） |
+| --- | --- | --- | --- |
+| 坏版 | `go test -count=1 -v ./...` | 1 | 全量输出唯一 `--- FAIL: TestChargeRetriesLockContention (0.00s)`，结构化检查全部通过 |
+| 修补版 | `go test -count=1 -v ./...` | 0 | 无 `--- FAIL`，四项保护性回归与 `ExampleCharge` 逐名通过（判定输入未过滤） |
+
+脚本判定 `INCONCLUSIVE`、实测退出码 **2**。判定依据：除目标断言证据外无任何矛盾，但判定
+输入缺少 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1`（两条独立理由），无法确认
+坏版失败是目标断言失败，按“证据不足”记录 `INCONCLUSIVE`；即使其他检查全部通过也**不允许
+`PASS`**。
+
+### 本轮仓库验证
+
+`gofmt`（无格式差异）、`go vet ./...`、`go test -count=1 ./...`（全量，不带命名计数）、
+`go build ./...`、`git diff --check`，全部通过。正常复现脚本本轮未改动，第 2 轮实测
+`PASS`（退出码 0）继续有效。
+
 ## 未执行项（后续轮次）
 
-- 环境损坏场景（记录 `INVALID`）与证据不足场景（记录 `INCONCLUSIVE`）的独立脚本与实跑。
-- `internal/evaluation/` 下的 Go 验收测试。
+- `internal/evaluation/` 下的 Go 验收测试（本轮仅交付并实跑两个负向 Docker 场景）。
+- 正常复现本轮未重跑（脚本未改动，沿用第 2 轮实测记录）；如需复核可按上文命令执行。
