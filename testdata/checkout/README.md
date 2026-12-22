@@ -144,8 +144,8 @@ cp variants/charge_bad.go.txt service/payment/charge.go
 New-Item -ItemType Directory -Path checkout-sample -Force | Out-Null
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.ps1 -Target checkout-sample
 # 输出示例：
-#   BadCommit   : be9e8a97a89f9da62bfd4a64d6efbd4379622ab6
-#   FixedCommit : a01dfd72fd73c360f577d7761e4328f3e1167926
+#   BadCommit   : 9390f8f48b59d9f79f5d6cbb950dc50084ceb614
+#   FixedCommit : d26821896b401d8ad912059d9e6d8715464bcdd3
 #   TestSha256  : 14745e05219f32697afd58f4c23e4f001a366b3f45fde745a0d8a2ffb8966e6b
 #   RulesSha256 : a56c8f072a4e6af06dc80eb3d9bf33e9b93a14ebfc4cf5f70dd69afed65d23f3
 ```
@@ -158,8 +158,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.p
 ## 按 SHA 检出并运行同一套示例测试
 
 ```powershell
-$bad   = 'be9e8a97a89f9da62bfd4a64d6efbd4379622ab6'
-$fixed = 'a01dfd72fd73c360f577d7761e4328f3e1167926'
+$bad   = '9390f8f48b59d9f79f5d6cbb950dc50084ceb614'
+$fixed = 'd26821896b401d8ad912059d9e6d8715464bcdd3'
 
 # 坏提交：完整套件退出 1，唯一失败 TestChargeRetriesLockContention（CHECKOUT_LOCK_CONTENTION）
 git -C checkout-sample checkout $bad
@@ -203,8 +203,8 @@ go test -count=1 -v ./internal/evaluation/
 `.devcontext/rules.json` 的 blob 一致，并用 `git diff --name-only <bad> <fixed>` 断言每个
 生成仓库的两个提交差异恰为 `service/payment/charge.go`，然后分别按坏版、修补版 SHA 检出并运行同一套
 `go test -count=1 -v ./...`（坏版退出 1 且仅 `CHECKOUT_LOCK_CONTENTION`，修补版退出 0），
-最后用 `store.GitRuleStore.Load` 加载这两个实际生成的提交（四个提交共 `rules@be9e8a9`、
-`rules@a01dfd7`），逐条断言规则清单与独立真值表，并在 `unit-test` + `sqlite` 场景下确认
+最后用 `store.GitRuleStore.Load` 分别加载两份仓库的坏提交和修补提交，
+逐条断言规则清单与独立真值表，并在 `unit-test` + `sqlite` 场景下确认
 `payment.lock_timeout` 适用、在目标场景不适用。该测试约 35 秒，包含两次 `generate.ps1`
 与编译测试二进制替身。加载器的 git 子进程通过一个仅对子进程添加
 `DEVCONTEXT_GIT_LAUNCHER=1` 的 Go 包装程序启动替身，不修改测试进程自身的环境变量，

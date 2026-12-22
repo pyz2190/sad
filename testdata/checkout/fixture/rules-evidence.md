@@ -5,7 +5,7 @@
 
 ## 复现步骤
 
-1. 用 `testdata/checkout/fixture/` 生成独立 checkout Git 仓库（生成脚本由后续 Issue 交付）。
+1. 在 DevContext 仓库根目录运行 `testdata/checkout/generate.ps1`，将 `-Target` 指向空目录。脚本生成独立的 `checkout` Git 仓库，并输出坏提交和修补提交的 SHA。
 2. 在坏提交上运行 `go test -count=1 ./...`：`TestChargeRetriesLockContention`
    以 `CHECKOUT_LOCK_CONTENTION` 失败，保护性回归通过。
 3. 在修补提交上运行同一命令：目标测试与保护性回归全部通过。
@@ -14,9 +14,9 @@
 ## 观察
 
 - 坏提交在第一次锁竞争后直接返回错误，没有重试事务。
-- 修补提交只对 `payment.ErrRetryable` 重试，对不可重试错误和不安全支付只尝试一次。
-- 不安全支付在只读的支付尝试边界被拒绝，不进入数据库、不写入。
-- 历史 CI 的 `db.engine` 固定为 `postgres`；当前测试库不同时应弃权（见 `testdata/payment/C48.jsonl`）。
+- 修补提交只对 `payment.ErrRetryable` 重试。不可重试的写入错误在第一次数据库调用后返回，不写入记录。
+- 两个提交的 `Charge` 都在调用数据库前拒绝不安全请求，返回 `ErrUnsafePayment`。数据库调用和写入均为 0 次。
+- 历史 CI 样例的 `db.engine` 为 `postgres`。当前测试库不同则弃权，见 `testdata/payment/C48.jsonl`。
 
 ## 规则用途
 
