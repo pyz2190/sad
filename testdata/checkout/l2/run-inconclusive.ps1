@@ -34,8 +34,9 @@ the confirmed failure block and removed, (b) the judgment then found
 BOTH markers missing from the filtered target block, and (c) every
 other structural check passed. Any structural anomaly (wrong run or
 pass counts, an incomplete, unlocatable or non-unique target block —
-including a duplicated target `--- FAIL` line or a `--- FAIL` line
-carrying the markers —, 'no tests to run', a failing non-target test,
+including a duplicated target `--- FAIL` line, a `--- FAIL` line
+carrying the markers (as the boundary line itself, or indented inside
+the block) —, 'no tests to run', a failing non-target test,
 ...) is recorded honestly as INVALID (exit 1) and can never produce
 INCONCLUSIVE. If the line cannot be uniquely located (zero or multiple
 candidates, or the target block is missing, incomplete or not unique),
@@ -333,7 +334,11 @@ foreach ($v in $versions) {
             }
             $blockComplete = $true
             for ($i = $runIdx + 1; $i -lt $failIdx; $i++) {
-                if ($raw[$i] -match '^(=== RUN|--- PASS|--- FAIL|PASS|FAIL|ok)\b') {
+                # Leading whitespace is recognized: go test indents subtest
+                # result lines (e.g. '    --- FAIL: TestX/sub'), and an
+                # indented structural result line must never be mistaken for
+                # a removable assertion line.
+                if ($raw[$i] -match '^\s*(=== RUN|--- PASS|--- FAIL|PASS|FAIL|ok)\b') {
                     $blockComplete = $false
                     break
                 }
@@ -341,6 +346,20 @@ foreach ($v in $versions) {
             if (-not $blockComplete) {
                 Add-Invalid 'bad commit: a structural result line appears between the === RUN and the --- FAIL: TestChargeRetriesLockContention lines; the target failure block is not complete and nothing was removed'
                 $removalNote = 'failed: a structural result line appears inside the target failure block; nothing removed'
+                $v.JudgmentLines = $raw
+                continue
+            }
+
+            # 3b. The target '--- FAIL' boundary line itself must not carry the
+            #     target markers. The boundary line is never a removal
+            #     candidate, so if it carries both markers the evidence cannot
+            #     disappear by deleting an interior line — the markers would
+            #     stay in the judgment input and no absence could be earned.
+            #     This is rejected BEFORE any filtering so no filtered
+            #     judgment log is written for such a run.
+            if (($raw[$failIdx] -match [regex]::Escape($targetId)) -and ($raw[$failIdx] -match 'committed=0 attempts=1')) {
+                Add-Invalid 'bad commit: the target --- FAIL: TestChargeRetriesLockContention boundary line itself carries both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; the boundary line is never a removal candidate and nothing was removed'
+                $removalNote = 'failed: the target --- FAIL boundary line carries both markers; nothing removed'
                 $v.JudgmentLines = $raw
                 continue
             }
