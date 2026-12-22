@@ -511,8 +511,11 @@ func TestCheckoutGeneratedCommitsAcceptance(t *testing.T) {
 					t.Fatalf("%s differs between bad and fixed commits", rel)
 				}
 			}
-			if runGitIn(t, repo, "rev-parse", bad+":service/payment/charge.go") == runGitIn(t, repo, "rev-parse", fixed+":service/payment/charge.go") {
-				t.Fatal("service/payment/charge.go is identical in bad and fixed commits")
+			// The only difference between the two generated commits is the
+			// charge implementation; tests, rules and every other file are
+			// identical.
+			if got := runGitIn(t, repo, "diff", "--name-only", bad, fixed); got != "service/payment/charge.go" {
+				t.Fatalf("git diff --name-only %s %s = %q, want %q", bad, fixed, got, "service/payment/charge.go")
 			}
 
 			verifyCheckoutSuites(t, repo, bad, fixed)

@@ -34,7 +34,7 @@
 | --- | --- | --- | --- |
 | `go test -count=1 -v -run '^TestChargeRetriesLockContention$' ./...` | 有 | 1 | 仅因 `CHECKOUT_LOCK_CONTENTION` 断言失败（`attempts=1 committed=0`） |
 | `go test -count=1 -v -run '^TestChargeDoesNotRetryNonRetryableError$' ./...` | 有 | 0 | 保护性回归实际执行并通过 |
-| `go test -count=1 -v -run '^TestChargeRejectsUnsafePayment$' ./...` | 有 | 0 | 不安全支付在只读边界被拒绝，实际执行并通过 |
+| `go test -count=1 -v -run '^TestChargeRejectsUnsafePayment$' ./...` | 有 | 0 | 不安全支付由 `Charge` 在写库前拒绝（`ErrUnsafePayment`、数据库 0 次、零提交），实际执行并通过 |
 
 在 `testdata/checkout/fixture` 下运行。PowerShell：
 
@@ -44,7 +44,7 @@ cd testdata/checkout/fixture
 go vet ./...
 go test -count=1 -v -run '^TestChargeRetriesLockContention$' ./...   # 失败：CHECKOUT_LOCK_CONTENTION
 go test -count=1 -v -run '^TestChargeDoesNotRetryNonRetryableError$' ./...  # 退出码 0
-go test -count=1 -v -run '^TestChargeRejectsUnsafePayment$' ./...   # 退出码 0（不安全支付在只读边界被拒绝）
+go test -count=1 -v -run '^TestChargeRejectsUnsafePayment$' ./...   # 退出码 0（Charge 在写库前拒绝不安全支付）
 go test -count=1 ./...                                              # 退出码 1（仅目标测试失败）
 # 修补版
 Copy-Item variants/charge_fixed.go.txt service/payment/charge.go -Force
@@ -152,7 +152,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.p
 
 上述两个 SHA 为 `2026-12-22` 实测环境（Windows，`go version go1.27.4 windows/amd64`，
 `git version 2.50.1.windows.1`，PowerShell 5.1）从两个独立空目录各生成一次得到的相同值；
-测试与规则文件在两提交间只差 `service/payment/charge.go`。
+两次生成的坏版与修补版提交之间 `git diff --name-only` 都只输出 `service/payment/charge.go`，
+测试、规则及其余文件完全一致。
 
 ## 按 SHA 检出并运行同一套示例测试
 
@@ -199,7 +200,8 @@ go test -count=1 -v ./internal/evaluation/
 
 其中 `TestCheckoutGeneratedCommitsAcceptance` 不复制样例，而是直接从两个独立空目录各运行一次
 `generate.ps1`（`genA`、`genB`），核对两次输出的 SHA、`service/payment/charge_test.go` 与
-`.devcontext/rules.json` 的 blob 一致，然后分别按坏版、修补版 SHA 检出并运行同一套
+`.devcontext/rules.json` 的 blob 一致，并用 `git diff --name-only <bad> <fixed>` 断言每个
+生成仓库的两个提交差异恰为 `service/payment/charge.go`，然后分别按坏版、修补版 SHA 检出并运行同一套
 `go test -count=1 -v ./...`（坏版退出 1 且仅 `CHECKOUT_LOCK_CONTENTION`，修补版退出 0），
 最后用 `store.GitRuleStore.Load` 加载这两个实际生成的提交（四个提交共 `rules@be9e8a9`、
 `rules@a01dfd7`），逐条断言规则清单与独立真值表，并在 `unit-test` + `sqlite` 场景下确认
