@@ -2,10 +2,11 @@
 
 本目录交付 DevContext #16（US-11）的 L2 隔离复现，包含三个脚本：
 
-- `run-repro.ps1` · **正常复现**：坏版失败、修补版通过、判定 `PASS`（见第 2 轮实测记录）。
+- `run-repro.ps1` · **正常复现**：坏版失败、修补版通过、判定 `PASS`（见第 2、4 轮实测记录）。
 - `run-invalid-env.ps1` · **负向 · 环境损坏**：容器内 Go 缓存不可写，预期判定 `INVALID`。
 - `run-inconclusive.ps1` · **负向 · 证据不足**：固定测试及其执行不变，仅从判定输入移除坏版
-  目标断言证据，预期判定 `INCONCLUSIVE`。
+  目标断言行（含 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 的那一行），其余
+  判定输入保留，预期判定 `INCONCLUSIVE`。
 
 三个脚本复用 `testdata/checkout/generate.ps1`（#9 固定）从空目录生成的独立样例仓库，核对
 坏版 `9390f8f48b59d9f79f5d6cbb950dc50084ceb614` 与修补版
@@ -63,15 +64,15 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
 ### run-inconclusive.ps1 · 证据不足 → INCONCLUSIVE
 
 固定测试及其执行**完全不变**（同一套测试、同一容器命令、同一镜像与挂载方式）；唯一差异是
-判定输入：坏版测试输出先被缩减为结构化测试结果行（`=== RUN`、`--- PASS`、`--- FAIL`、
-`PASS`、`FAIL`、`ok`），坏版目标断言证据（`CHECKOUT_LOCK_CONTENTION` 与
-`committed=0 attempts=1`）因此从判定输入中移除。原始日志原样保留在
+判定输入：坏版输出中**只移除目标断言行**——即同时携带 `CHECKOUT_LOCK_CONTENTION` 与
+`committed=0 attempts=1` 的那一行输出——其余判定输入（`=== RUN` 行、`--- FAIL` 行、通过
+数等）全部保留，因此若判定为 `INCONCLUSIVE`，只能由目标断言缺失触发。原始日志原样保留在
 `bad/test.out.log`，被过滤后的判定输入另存为 `bad/test.judgment-filtered.log` 以便复核。
 判定逻辑仍**要求**目标断言证据，因此：
 
-- `INCONCLUSIVE`（退出码 2）：结构化检查全部通过（坏版退出 1、全量输出唯一 `--- FAIL`
-  归属 `TestChargeRetriesLockContention`；修补版退出 0、无 `--- FAIL`；四项保护性回归与
-  `ExampleCharge` 逐名通过），但判定输入中缺少目标断言证据。
+- `INCONCLUSIVE`（退出码 2）：坏版退出 1、全量输出唯一 `--- FAIL` 归属
+  `TestChargeRetriesLockContention`，修补版退出 0、无 `--- FAIL`，四项保护性回归与
+  `ExampleCharge` 逐名通过，但判定输入中缺少目标断言证据。
 - `INVALID`（退出码 1）：出现任何与预期矛盾的证据（退出码、失败集合、回归标识等不符）。
 - 绝不允许 `PASS`：没有目标断言证据时，坏版失败不能被当作验收通过。
 
@@ -90,17 +91,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.p
 
 # 2. L2 正常复现（两个提交各进一个一次性容器；每次运行新建唯一 run-* 子目录，不删除已有内容）
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-repro.ps1 -SampleRepo $sample
-# 期望退出码 0，Verdict: PASS；日志与 summary.txt 在 %TEMP%\checkout-l2-run\run-*\{bad,fixed}\
+# 期望退出码 0，Verdict: PASS；日志在 %TEMP%\checkout-l2-run\run-*\{bad,fixed}\，
+# summary.txt 在 %TEMP%\checkout-l2-run\run-*\summary.txt（与日志同一次运行的 run-* 目录）
 
 # 3. 负向 · 环境损坏（容器内 Go 缓存只读挂载，go test 无法写编译缓存）
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-invalid-env.ps1 -SampleRepo $sample
 # 期望退出码 1，Verdict: INVALID；两版容器退出码均为 1，错误为 failed to initialize build cache；
-# 日志与 summary.txt 在 %TEMP%\checkout-l2-invalid\run-*\{bad,fixed}\
+# 日志在 %TEMP%\checkout-l2-invalid\run-*\{bad,fixed}\，summary.txt 在
+# %TEMP%\checkout-l2-invalid\run-*\summary.txt
 
-# 4. 负向 · 证据不足（固定测试及其执行不变，仅从判定输入移除坏版目标断言证据）
+# 4. 负向 · 证据不足（固定测试及其执行不变，仅从判定输入移除坏版目标断言行，其余判定输入保留）
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-inconclusive.ps1 -SampleRepo $sample
 # 期望退出码 2，Verdict: INCONCLUSIVE；坏版退出 1、修补版退出 0，但判定输入缺少
-# CHECKOUT_LOCK_CONTENTION / committed=0 attempts=1；日志在 %TEMP%\checkout-l2-inconclusive\run-*\
+# CHECKOUT_LOCK_CONTENTION / committed=0 attempts=1；日志在
+# %TEMP%\checkout-l2-inconclusive\run-*\{bad,fixed}\，summary.txt 在
+# %TEMP%\checkout-l2-inconclusive\run-*\summary.txt
 
 # 5. 清理（由人工执行；脚本自身从不删除 RunRoot 内容）
 Remove-Item -LiteralPath $sample -Recurse -Force
@@ -188,7 +193,44 @@ SHA-256 `14745e05…` 在两份导出中均核对一致后才进容器）。本�
 `go build ./...`、`git diff --check`，全部通过。正常复现脚本本轮未改动，第 2 轮实测
 `PASS`（退出码 0）继续有效。
 
+## 第 4 轮实测记录（脱敏，三场景收尾复跑）
+
+本轮为收尾修订，基线 dev `86e65e6c7b885e44f58c2ad6abe66161108cedd0`：
+
+1. `run-invalid-env.ps1` 去掉文件尾多余空行（上一轮基线差异检查退出 2 的唯一原因）。
+2. 三个脚本的 `summary.txt` 改为写入各自的 `run-<时间戳>-<随机>` 子目录（与本次运行的
+   日志同目录），不再写 RunRoot 根，避免覆盖历史摘要；摘要文本新增 `Summary` 一行记录位置。
+3. `run-inconclusive.ps1` 的判定输入改为**只移除坏版目标断言行**：坏版输出中同时携带
+   `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 的那一行被移除，其余判定输入
+   全部保留，因此 `INCONCLUSIVE` 只能由目标断言缺失触发。
+
+实测环境：Windows，PowerShell 5.1，Docker 29.6.1，镜像
+`golang@sha256:1699c10…e052`（linux/amd64，`--pull=never`，本机已预置）。样例为
+`%TEMP%\checkout-sample`，坏版/修补版提交与固定测试 SHA-256 `14745e05…` 在两份导出中均
+核对一致后才进容器。三个场景全部实跑：
+
+| 场景 | 脚本 | RunDir | 实测退出码 | 判定 | 判定依据 |
+| --- | --- | --- | --- | --- | --- |
+| 正常复现 | `run-repro.ps1` | `run-20261222T101834-9307b937` | 0 | `PASS` | 坏版退出 1，全量输出唯一 `--- FAIL: TestChargeRetriesLockContention (0.00s)`，失败块含 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1`；修补版退出 0；六项逐名 `=== RUN` + `--- PASS`；无回归标识 |
+| 环境损坏 | `run-invalid-env.ps1` | `run-20261222T101846-454a646e` | 1 | `INVALID` | 两版均无 `=== RUN`，容器报错 `failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system` |
+| 证据不足 | `run-inconclusive.ps1` | `run-20261222T101852-52c76941` | 2 | `INCONCLUSIVE` | 坏版退出 1、修补版退出 0，结构检查全部通过；判定依据恰为目标断言缺失的两条理由（`CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 均不在 `TestChargeRetriesLockContention` 输出块中） |
+
+证据不足场景核验：原始坏版日志 27 行，判定输入 26 行，差异恰好为唯一一条目标断言行
+（`charge_test.go:55: CHECKOUT_LOCK_CONTENTION: … committed=0 attempts=1 …`）；该标识在
+原始日志中 1 处、判定输入中 0 处；判定输入仍保留 11 行 `=== RUN` 与 1 行 `--- FAIL`，
+其余判定输入全部保留，`INCONCLUSIVE` 确实由目标断言缺失触发。`summary.txt` 实测写入各自
+`run-*` 目录；RunRoot 根下上一轮的历史 `summary.txt`（写入时间早于本轮运行）未被读写或
+覆盖，三个脚本均未删除任何既有内容。
+
+本轮仓库验证：`gofmt`（无格式差异）、`go vet ./...`、`go test -count=1 ./...`（全量，不带
+命名计数）、`go build ./...`、`git diff --check`，全部通过。关于 Go 测试的区分：仓库既有
+的 Go 验收测试 `internal/evaluation/checkout_expectations_test.go` 已随全量
+`go test -count=1 ./...` 实跑并通过；本轮**未新增** L2 专用 Go 验收测试，L2 三场景的验收
+由本目录三个 PowerShell 脚本在 Docker 中实跑承担。
+
 ## 未执行项（后续轮次）
 
-- `internal/evaluation/` 下的 Go 验收测试（本轮仅交付并实跑两个负向 Docker 场景）。
-- 正常复现本轮未重跑（脚本未改动，沿用第 2 轮实测记录）；如需复核可按上文命令执行。
+- `internal/evaluation/` 下的 L2 专用 Go 验收测试未新增（既有 Go 验收测试
+  `internal/evaluation/checkout_expectations_test.go` 已随全量 `go test -count=1 ./...`
+  实跑；L2 三场景的验收由本目录三个 PowerShell 脚本在 Docker 中实跑承担）。
+- 后续轮次如需复核，可按上文"复跑命令（PowerShell）"重新执行三个场景。

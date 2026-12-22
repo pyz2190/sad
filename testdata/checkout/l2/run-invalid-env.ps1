@@ -316,8 +316,8 @@ foreach ($r in $reasons) {
 }
 $summary += "RunDir       : $runDir"
 $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
+$summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
-[System.IO.File]::WriteAllText((Join-Path $RunRoot 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText((Join-Path $runDir 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output $text
 exit $exitCode
-

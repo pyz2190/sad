@@ -13,14 +13,14 @@ read-only /work mount) and the same container command
 changes.
 
 The only difference is the judgment input: before judging, the bad
-version's test output is reduced to the structural test-result lines
-(`=== RUN`, `--- PASS`, `--- FAIL`, `PASS`, `FAIL`, `ok`). This removes the
-bad version's target assertion evidence (`CHECKOUT_LOCK_CONTENTION` and
-`committed=0 attempts=1`) from the judgment input while the raw logs stay
-unchanged on disk and the filtered input is written to
-bad/test.judgment-filtered.log for transparency. The judgment still
-requires the target assertion evidence, so it must report that the
-evidence is missing.
+version's target assertion line — the single output line carrying
+`CHECKOUT_LOCK_CONTENTION` together with `committed=0 attempts=1` — is
+removed, and only that line. Every other line of the bad version's output
+stays in the judgment input, so a resulting INCONCLUSIVE can only be
+caused by the missing target assertion. Raw logs stay unchanged on disk
+and the filtered input is written to bad/test.judgment-filtered.log for
+transparency. The judgment still requires the target assertion evidence,
+so it must report that the evidence is missing.
 
 Expected outcome: every structural check still passes (bad commit exits 1
 with the single `--- FAIL: TestChargeRetriesLockContention` line, fixed
@@ -225,21 +225,23 @@ else {
 }
 
 # --- 3b. Build the judgment input ----------------------------------------------
-# The fixed tests and their execution are unchanged. Only the judgment input
-# for the bad version is reduced to structural test-result lines, which
-# removes the bad version's target assertion evidence (CHECKOUT_LOCK_CONTENTION
-# and committed=0 attempts=1) from the judgment. Raw logs stay unchanged on
-# disk; the filtered input is written next to them for transparency.
+# The fixed tests and their execution are unchanged. The only change to the
+# judgment input: the bad version's target assertion line — the single output
+# line that carries CHECKOUT_LOCK_CONTENTION together with
+# committed=0 attempts=1 — is removed, and only that line. Every other line of
+# the bad version's output (=== RUN, --- FAIL, pass counts, everything else)
+# stays in the judgment input. Raw logs stay unchanged on disk; the filtered
+# input is written next to them for transparency.
 
-$structuralPattern = '^\s*(=== RUN\b|--- PASS\b|--- FAIL\b|PASS\b|FAIL\b|ok\b)'
+$targetAssertionPattern = 'CHECKOUT_LOCK_CONTENTION|committed=0 attempts=1'
 foreach ($v in $versions) {
     if ($null -ne $v['Lines']) {
         if ($v.Name -eq 'bad') {
-            # Only the bad version's judgment input is reduced to structural
-            # test-result lines; this removes its target assertion evidence
-            # (CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1) from the
-            # judgment. The fixed version keeps its full output.
-            $v.JudgmentLines = @($v.Lines | Where-Object { $_ -match $structuralPattern })
+            # Only the bad version's judgment input drops its target assertion
+            # line(s); everything else is kept, so a resulting INCONCLUSIVE can
+            # only be caused by the missing target assertion. The fixed
+            # version keeps its full output.
+            $v.JudgmentLines = @($v.Lines | Where-Object { $_ -notmatch $targetAssertionPattern })
             $filteredPath = Join-Path (Join-Path $runDir 'bad') 'test.judgment-filtered.log'
             [System.IO.File]::WriteAllLines($filteredPath, $v.JudgmentLines, (New-Object System.Text.UTF8Encoding($false)))
         }
@@ -428,7 +430,7 @@ $summary += "BadCommit    : $BadSha"
 $summary += "FixedCommit  : $FixedSha"
 $summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before containers start)"
 $summary += "Image        : $Image"
-$summary += 'Scenario     : fixed tests and their execution unchanged; only the bad version judgment input was filtered to structural test-result lines, removing CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1 from the judgment'
+$summary += 'Scenario     : fixed tests and their execution unchanged; only the bad version target assertion line (CHECKOUT_LOCK_CONTENTION / committed=0 attempts=1) was removed from the judgment input; all other judgment input kept'
 foreach ($v in $versions) {
     # Indexer access: ExitCode is absent when container runs were skipped.
     $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
@@ -442,7 +444,8 @@ foreach ($r in $reasons) {
 $summary += "RunDir       : $runDir"
 $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log (raw, unchanged)"
 $summary += "FilteredLog  : $runDir\bad\test.judgment-filtered.log (judgment input)"
+$summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
-[System.IO.File]::WriteAllText((Join-Path $RunRoot 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText((Join-Path $runDir 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output $text
 exit $exitCode
