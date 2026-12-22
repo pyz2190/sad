@@ -67,10 +67,12 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
 
 固定测试及其执行**完全不变**（同一套测试、同一容器命令、同一镜像与挂载方式）；唯一差异是
 判定输入：先在坏版**原始输出**中确认 `TestChargeRetriesLockContention` 的失败块**唯一且完整**
-（`=== RUN TestChargeRetriesLockContention` 恰好 1 行，块以自己的 `--- FAIL` 行结束），再在
-确认的块内找同时携带 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 的行；**当且仅当
-恰好一行**时把这一行从判定输入移除，其余判定输入（`=== RUN` 行、`--- FAIL` 行、通过数等）
-全部保留，因此若判定为 `INCONCLUSIVE`，只能由目标断言缺失触发。原始日志原样保留在
+（`=== RUN TestChargeRetriesLockContention` 恰好 1 行，全量原始输出中
+`--- FAIL: TestChargeRetriesLockContention` 也恰好 1 行，且两行之间没有其他结构行），
+`=== RUN` 与 `--- FAIL` 两行边界本身**永远不是删行候选**；再在两边界行**之间**找同时携带
+`CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 的行；**当且仅当恰好一行**时把这一行
+从判定输入移除，其余判定输入（`=== RUN` 行、`--- FAIL` 行、通过数等）全部保留，因此若判定为
+`INCONCLUSIVE`，只能由目标断言缺失触发。原始日志原样保留在
 `bad/test.out.log`，被过滤后的判定输入另存为 `bad/test.judgment-filtered.log`（仅在确认移除时
 写出）以便复核。判定逻辑仍**要求**目标断言证据，且"断言缺失"这一结论**必须由实测得出**
 （先确认唯一行已移除，再确认判定输入中两个标识均缺失），因此：
@@ -81,7 +83,8 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
   块内两个标识**均**缺失、除该缺失外无任何结构异常。
 - `INVALID`（退出码 1）：出现任何与预期矛盾的证据（退出码、失败集合、回归标识等不符）；
   任何结构异常（`=== RUN` 行数、通过数、目标块在判定输入中不完整或无法定位、`no tests to
-  run` 等）；或目标断言行无法唯一确认（失败块缺失/不完整/不唯一、候选行 0 条或多条）——
+  run` 等）；或目标断言行无法唯一确认（失败块缺失/不完整/不唯一——含原始输出中出现重复的
+  目标 `--- FAIL` 行——、候选行 0 条或多条、双标记只出现在 `--- FAIL` 边界行上）——
   此时**不移除任何行**；或移除后仍能在过滤输入中找到目标标识。以上均如实记录原因，不声称
   断言缺失、不声称负向验证成功。
 - 绝不允许 `PASS`：没有目标断言证据时，坏版失败不能被当作验收通过。
@@ -324,6 +327,61 @@ failure block (=== RUN at line 2, --- FAIL at line 4)`。
 命名计数）、`go build ./...`、`git diff --check`，全部通过。正常复现与环境损坏脚本本轮未
 改动，第 4 轮实测结果（正常复现 `PASS` 退出码 0；环境损坏 `INVALID` 退出码 1，两版容器
 退出码 1/1）继续有效。
+
+## 第 7 轮实测记录（脱敏，证据不足脚本删行边界修正复跑）
+
+本轮仅修订并复跑证据不足场景（基线 dev `f35a0b95e6cb18e78c6f76caf593a094aed9a732`）。针对
+上一轮复核意见，`run-inconclusive.ps1` 的删行逻辑再收紧两处：
+
+1. 删行候选仅限 `=== RUN TestChargeRetriesLockContention` 与
+   `--- FAIL: TestChargeRetriesLockContention` **两行边界之间**（严格排除边界行）：`=== RUN`
+   行与 `--- FAIL` 行本身永远不被移除，即使它们携带双标记；
+2. 删行前在**全量原始输出**中确认 `--- FAIL: TestChargeRetriesLockContention` 恰好 1 行：
+   出现重复的目标 `--- FAIL` 行（含第一条带双标记的两条 `--- FAIL` 场景）即判 `INVALID`、
+   不移除任何行；两边界行之间出现其他结构行同样判 `INVALID`、不移除任何行。
+
+实测环境：Windows，PowerShell 5.1，Docker 29.6.1，镜像
+`golang@sha256:1699c10…e052`（linux/amd64，`--pull=never`，本机已预置）。样例为
+`%TEMP%\checkout-sample`，坏版/修补版提交与固定测试 SHA-256 `14745e05…` 在两份导出中均核对
+一致后才进容器。
+
+### 正常路径 · 证据不足 → INCONCLUSIVE（Docker 实跑）
+
+| 版本 | 容器内命令 | 实测容器退出码 | 实测证据（`run-20261222T104611-ba34d7cd`） |
+| --- | --- | --- | --- |
+| 坏版 | `go test -count=1 -v ./...` | 1 | 全量输出唯一 `--- FAIL: TestChargeRetriesLockContention (0.00s)`；确认块（`=== RUN` 第 2 行、`--- FAIL` 第 4 行）内同时携带两标识的行恰 1 条（第 3 行，共 27 行），被整体移除 |
+| 修补版 | `go test -count=1 -v ./...` | 0 | 无 `--- FAIL`，四项保护性回归与 `ExampleCharge` 逐名通过（判定输入未过滤） |
+
+脚本判定 `INCONCLUSIVE`、实测退出码 **2**（`badExit=1`、`fixedExit=0`）。判定依据（实测
+核验）：原始坏版日志 27 行，判定输入 26 行，`Compare-Object` 差异恰好 1 行——被移除的唯一
+目标断言行（`charge_test.go:55: CHECKOUT_LOCK_CONTENTION: … committed=0 attempts=1 …`）；
+两个标识在原始日志各 1 处、判定输入中均 0 处；判定输入仍保留 11 行 `=== RUN` 与 1 行
+`--- FAIL`；摘要 `Removal` 记录 `removed exactly 1 line (line 3 of 27) from the confirmed
+TestChargeRetriesLockContention failure block (=== RUN at line 2, --- FAIL at line 4)`；
+`test.judgment-filtered.log` 仅在确认移除后写出。
+
+### 守卫路径 · 删行边界修正的四种回放核验 → 均按预期
+
+四种核验用**临时回放副本**执行（位于 TEMP、不入库；与正式脚本逐字一致，仅把容器执行替换为
+预置日志回放——固定测试输出在固定提交上确定性不变，而重复/双标记的 `--- FAIL` 行不可能由
+固定测试真实产生，故用回放构造这些判据输入）。判定、过滤、写日志逻辑与正式脚本完全相同：
+
+| 变体 | 预置坏版日志差异 | 实测退出码 | 判定 | 过滤日志 | `Removal` 记录 |
+| --- | --- | --- | --- | --- | --- |
+| control（对照） | 无（真实日志原样回放） | 2 | `INCONCLUSIVE` | 写出（1 个） | 同正常路径 |
+| dup-fail（重复失败行） | 目标 `--- FAIL` 行重复出现（共 2 条） | 1 | `INVALID` | **未写出（0 个）** | `failed: 2 '--- FAIL: TestChargeRetriesLockContention' lines in the raw log; the failure block is not unique and nothing was removed` |
+| marked-end（结束行带双标记） | 移除块内断言行后，唯一携带双标记的是 `--- FAIL` 结束行 | 1 | `INVALID` | **未写出（0 个）** | `failed: no line carrying both markers in the confirmed target failure block`（边界行未被删除） |
+| marked-first-of-two（上一轮复核指出的误判场景） | 两条目标 `--- FAIL`，第一条带双标记、块内断言行移除 | 1 | `INVALID` | **未写出（0 个）** | `failed: 2 '--- FAIL: TestChargeRetriesLockContention' lines in the raw log; the failure block is not unique and nothing was removed` |
+
+四种变体均不写 `test.judgment-filtered.log`（实测确认为 0 个文件），即未确认唯一移除时
+不产生任何"断言缺失"的判定输入；marked-first-of-two 变体证实重复失败行不再被"删掉第一条
+带双标记的 `--- FAIL`"掩盖成 `INCONCLUSIVE`。control 对照确认回放装置与正式脚本行为一致。
+
+本轮仓库验证：`gofmt`（无格式差异）、`go vet ./...`、`go test -count=1 ./...`（全量，不带
+命名计数；`cmd/devcontext`、`internal/app`、`internal/domain`、`internal/evaluation`、
+`internal/gate`、`internal/matcher`、`internal/store` 全部 `ok`）、`go build ./...`、
+`git diff --check`，全部通过。正常复现与环境损坏脚本本轮未改动，第 4 轮实测结果（正常复现
+`PASS` 退出码 0；环境损坏 `INVALID` 退出码 1，两版容器退出码 1/1）继续有效。
 
 ## 未执行项（后续轮次）
 

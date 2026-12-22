@@ -15,29 +15,32 @@ changes.
 The only difference is the judgment input: before judging, the bad
 version's raw output is scanned for the unique, complete
 TestChargeRetriesLockContention failure block — exactly one `=== RUN`
-line for the target test, and the block must end with its own
-`--- FAIL: TestChargeRetriesLockContention` line. Only inside that
-confirmed block is the single output line carrying BOTH
-`CHECKOUT_LOCK_CONTENTION` and `committed=0 attempts=1` looked for.
-Only when exactly one such line exists is that one line removed, and
-nothing else. Every other line of the bad version's output stays in the
-judgment input, so a resulting INCONCLUSIVE can only be caused by the
-missing target assertion. Raw logs stay unchanged on disk and the
-filtered input is written to bad/test.judgment-filtered.log for
-transparency.
+line for the target test, exactly one `--- FAIL:
+TestChargeRetriesLockContention` line in the whole raw log, and no
+other structural result line between them. The boundary lines
+(`=== RUN` and `--- FAIL`) are never removal candidates: only lines
+strictly between them are. Only inside that confirmed block is the
+single output line carrying BOTH `CHECKOUT_LOCK_CONTENTION` and
+`committed=0 attempts=1` looked for. Only when exactly one such line
+exists is that one line removed, and nothing else. Every other line of
+the bad version's output stays in the judgment input, so a resulting
+INCONCLUSIVE can only be caused by the missing target assertion. Raw
+logs stay unchanged on disk and the filtered input is written to
+bad/test.judgment-filtered.log for transparency.
 
 The absence claim is earned, not assumed: the verdict may only be
 INCONCLUSIVE when (a) the unique target assertion line was located in
 the confirmed failure block and removed, (b) the judgment then found
 BOTH markers missing from the filtered target block, and (c) every
 other structural check passed. Any structural anomaly (wrong run or
-pass counts, an incomplete or unlocatable target block, 'no tests to
-run', a failing non-target test, ...) is recorded honestly as INVALID
-(exit 1) and can never produce INCONCLUSIVE. If the line cannot be
-uniquely located (zero or multiple candidates, or the target block is
-missing or incomplete), nothing is removed, the run records that
-honestly as INVALID (exit 1), and it never claims that the negative
-verification succeeded.
+pass counts, an incomplete, unlocatable or non-unique target block —
+including a duplicated target `--- FAIL` line or a `--- FAIL` line
+carrying the markers —, 'no tests to run', a failing non-target test,
+...) is recorded honestly as INVALID (exit 1) and can never produce
+INCONCLUSIVE. If the line cannot be uniquely located (zero or multiple
+candidates, or the target block is missing, incomplete or not unique),
+nothing is removed, the run records that honestly as INVALID (exit 1),
+and it never claims that the negative verification succeeded.
 
 Expected outcome: every structural check still passes (bad commit exits 1
 with the single `--- FAIL: TestChargeRetriesLockContention` line, fixed
@@ -256,10 +259,12 @@ else {
 # The fixed tests and their execution are unchanged. The only change to the
 # judgment input: from the bad version's RAW output, confirm the unique,
 # complete TestChargeRetriesLockContention failure block (exactly one
-# '=== RUN' line for the target test, block ending with its own
-# '--- FAIL: TestChargeRetriesLockContention' line), then locate inside that
-# confirmed block the single line that carries BOTH CHECKOUT_LOCK_CONTENTION
-# and committed=0 attempts=1. Only when exactly one such line exists is that
+# '=== RUN' line for the target test, exactly one
+# '--- FAIL: TestChargeRetriesLockContention' line in the whole raw log, and no
+# other structural result line between the two boundary lines), then locate
+# strictly between those boundary lines the single line that carries BOTH
+# CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1. The boundary lines are
+# never removal candidates. Only when exactly one such line exists is that
 # one line removed — and nothing else. Every other line of the bad version's
 # output (=== RUN, --- FAIL, pass counts, everything else) stays in the
 # judgment input. If the block or the line cannot be confirmed uniquely and
@@ -296,34 +301,56 @@ foreach ($v in $versions) {
             }
             $runIdx = $runIdxs[0]
 
-            # 2. The target failure block must be complete: it ends with its
-            #    own '--- FAIL: TestChargeRetriesLockContention' line. Without
-            #    that line the block is not the failing target test's output
-            #    and nothing may be removed.
-            $failIdx = $null
-            $blockEnd = $raw.Count
-            for ($i = $runIdx + 1; $i -lt $raw.Count; $i++) {
+            # 2. The target failure line must be unique in the whole raw log:
+            #    exactly one '--- FAIL: TestChargeRetriesLockContention' line.
+            #    A duplicate would make the block boundary ambiguous (e.g. a
+            #    duplicated or marker-carrying '--- FAIL' line), so nothing may
+            #    be removed and the run records INVALID.
+            $failIdxs = @()
+            for ($i = 0; $i -lt $raw.Count; $i++) {
                 if ($raw[$i] -match '^\s*--- FAIL: TestChargeRetriesLockContention\s') {
-                    $failIdx = $i
-                    $blockEnd = $i + 1
-                    break
+                    $failIdxs += $i
                 }
+            }
+            if ($failIdxs.Count -ne 1) {
+                Add-Invalid ("bad commit: expected exactly one '--- FAIL: TestChargeRetriesLockContention' line in the raw log, found {0}; the target failure block is not unique and nothing was removed" -f $failIdxs.Count)
+                $removalNote = ('failed: {0} ''--- FAIL: TestChargeRetriesLockContention'' lines in the raw log; the failure block is not unique and nothing was removed' -f $failIdxs.Count)
+                $v.JudgmentLines = $raw
+                continue
+            }
+            $failIdx = $failIdxs[0]
+
+            # 3. The failure block must be complete: between the '=== RUN' line
+            #    and the target '--- FAIL' line no other structural result line
+            #    may appear, and the '--- FAIL' line must come after the '=== RUN'
+            #    line. Otherwise this is not the failing target test's own output
+            #    block and nothing may be removed.
+            if ($failIdx -le $runIdx) {
+                Add-Invalid 'bad commit: the single --- FAIL: TestChargeRetriesLockContention line does not follow the === RUN TestChargeRetriesLockContention line; the target failure block is not complete and nothing was removed'
+                $removalNote = 'failed: the target --- FAIL line does not follow the target === RUN line; nothing removed'
+                $v.JudgmentLines = $raw
+                continue
+            }
+            $blockComplete = $true
+            for ($i = $runIdx + 1; $i -lt $failIdx; $i++) {
                 if ($raw[$i] -match '^(=== RUN|--- PASS|--- FAIL|PASS|FAIL|ok)\b') {
-                    $blockEnd = $i
+                    $blockComplete = $false
                     break
                 }
             }
-            if ($null -eq $failIdx) {
-                Add-Invalid 'bad commit: the TestChargeRetriesLockContention output block does not end with its --- FAIL: TestChargeRetriesLockContention line; the target failure block is not complete and nothing was removed'
-                $removalNote = 'failed: the target failure block has no --- FAIL: TestChargeRetriesLockContention line; nothing removed'
+            if (-not $blockComplete) {
+                Add-Invalid 'bad commit: a structural result line appears between the === RUN and the --- FAIL: TestChargeRetriesLockContention lines; the target failure block is not complete and nothing was removed'
+                $removalNote = 'failed: a structural result line appears inside the target failure block; nothing removed'
                 $v.JudgmentLines = $raw
                 continue
             }
 
-            # 3. Inside the confirmed block, exactly one line must carry BOTH
-            #    markers; that is the unique target assertion line.
+            # 4. Strictly between the boundary lines ('=== RUN' and '--- FAIL',
+            #    both excluded — the boundaries themselves are never removed),
+            #    exactly one line must carry BOTH markers; that is the unique
+            #    target assertion line.
             $candidates = @()
-            for ($i = $runIdx; $i -lt $blockEnd; $i++) {
+            for ($i = $runIdx + 1; $i -lt $failIdx; $i++) {
                 if ($raw[$i] -match [regex]::Escape($targetId) -and $raw[$i] -match 'committed=0 attempts=1') {
                     $candidates += $i
                 }
