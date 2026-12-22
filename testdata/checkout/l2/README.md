@@ -95,36 +95,37 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
 # 0. 前提：本机已有指定摘要的 linux/amd64 镜像（--pull=never 不联网拉取）
 docker image inspect docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052
 
-# 1. 从空目录生成样例仓库（generate.ps1 仅接受空目标目录）
-$sample = Join-Path $env:TEMP 'checkout-sample'
-Remove-Item -LiteralPath $sample -Recurse -Force -ErrorAction SilentlyContinue
+# 1. 本轮唯一临时目录（样例仓库与三个 RunRoot 各一个 GUID 命名目录；不创建、不删除任何固定 %TEMP% 路径）
+$tmp = [System.IO.Path]::GetTempPath()
+$sample  = Join-Path $tmp ('checkout-sample-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$runRoot = Join-Path $tmp ('checkout-l2-run-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$invRoot = Join-Path $tmp ('checkout-l2-inv-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$incRoot = Join-Path $tmp ('checkout-l2-inc-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+
+# 2. 从空目录生成样例仓库（generate.ps1 仅接受空目标目录）
 New-Item -ItemType Directory -Path $sample -Force | Out-Null
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.ps1 -Target $sample
 # 期望输出：BadCommit 9390f8f…、FixedCommit d268218…、TestSha256 14745e05…
 
-# 2. L2 正常复现（两个提交各进一个一次性容器；每次运行新建唯一 run-* 子目录，不删除已有内容）
-powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-repro.ps1 -SampleRepo $sample
-# 期望退出码 0，Verdict: PASS；日志在 %TEMP%\checkout-l2-run\run-*\{bad,fixed}\，
-# summary.txt 在 %TEMP%\checkout-l2-run\run-*\summary.txt（与日志同一次运行的 run-* 目录）
+# 3. L2 正常复现（两个提交各进一个一次性容器；每次运行在 -RunRoot 下新建唯一 run-* 子目录，不删除已有内容）
+powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-repro.ps1 -SampleRepo $sample -RunRoot $runRoot
+# 期望退出码 0，Verdict: PASS；日志在 $runRoot\run-*\{bad,fixed}\，
+# summary.txt 在 $runRoot\run-*\summary.txt（与日志同一次运行的 run-* 目录）
 
-# 3. 负向 · 环境损坏（容器内 Go 缓存只读挂载，go test 无法写编译缓存）
-powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-invalid-env.ps1 -SampleRepo $sample
+# 4. 负向 · 环境损坏（容器内 Go 缓存只读挂载，go test 无法写编译缓存）
+powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-invalid-env.ps1 -SampleRepo $sample -RunRoot $invRoot
 # 期望退出码 1，Verdict: INVALID；两版容器退出码均为 1，错误为 failed to initialize build cache；
-# 日志在 %TEMP%\checkout-l2-invalid\run-*\{bad,fixed}\，summary.txt 在
-# %TEMP%\checkout-l2-invalid\run-*\summary.txt
+# 日志在 $invRoot\run-*\{bad,fixed}\，summary.txt 在 $invRoot\run-*\summary.txt
 
-# 4. 负向 · 证据不足（固定测试及其执行不变，仅从判定输入移除坏版目标断言行，其余判定输入保留）
-powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-inconclusive.ps1 -SampleRepo $sample
+# 5. 负向 · 证据不足（固定测试及其执行不变，仅从判定输入移除坏版目标断言行，其余判定输入保留）
+powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/l2/run-inconclusive.ps1 -SampleRepo $sample -RunRoot $incRoot
 # 期望退出码 2，Verdict: INCONCLUSIVE；坏版退出 1、修补版退出 0，但判定输入缺少
 # CHECKOUT_LOCK_CONTENTION / committed=0 attempts=1；日志在
-# %TEMP%\checkout-l2-inconclusive\run-*\{bad,fixed}\，summary.txt 在
-# %TEMP%\checkout-l2-inconclusive\run-*\summary.txt
+# $incRoot\run-*\{bad,fixed}\，summary.txt 在 $incRoot\run-*\summary.txt
 
-# 5. 清理（由人工执行；脚本自身从不删除 RunRoot 内容）
-Remove-Item -LiteralPath $sample -Recurse -Force
-Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-run') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-invalid') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath (Join-Path $env:TEMP 'checkout-l2-inconclusive') -Recurse -Force -ErrorAction SilentlyContinue
+# 6. 清理（由人工执行；脚本自身从不删除 RunRoot 内容；只删除本轮创建的唯一目录，
+#    不递归删除任何固定 %TEMP% 路径）
+Remove-Item -LiteralPath $sample, $runRoot, $invRoot, $incRoot -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
 提交与镜像不可覆盖：三个脚本都不接受 `-BadSha`/`-FixedSha`/`-Image`/`-TestSha256` 参数，
@@ -472,6 +473,10 @@ foreach ($s in 'run-repro', 'run-invalid-env', 'run-inconclusive') {
 }
 ```
 
+注：上表是第 9 轮实际执行的命令（当时用固定 `%TEMP%\checkout-empty` 路径）。第 10 轮起
+复跑统一改用**唯一临时目录**（见上文「复跑命令（PowerShell）」），不再创建或递归删除
+固定的 `%TEMP%` 路径；空仓库目录同样按 GUID 命名、只创建一次。
+
 三个脚本实测均退出 **1**、判定 `INVALID`（RunDir 依次为 `run-20261222T150803-6243f46b`、
 `run-20261222T150808-d379fb16`、`run-20261222T150813-aa0d6529`，RunRoot 分别为
 `%TEMP%\checkout-l2-empty-*`）。脱敏摘要要点：
@@ -513,15 +518,18 @@ foreach ($s in 'run-repro', 'run-invalid-env', 'run-inconclusive') {
 control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均不写（实测确认为 0 个
 文件），即未确认唯一移除时不产生任何「断言缺失」的判定输入，过滤守卫行为与第 7、8 轮一致。
 
-### Docker 实跑与日志回放的区分
+### Docker 实跑、准备故障注入与日志回放的区分
 
 - **Docker 实跑**：上文三场景复跑与空仓库三脚本复跑。两版各进一个一次性容器
   （`--pull=never`、`--network none`、linux/amd64、非 root、只读 `/work` 挂载），判定基于
   容器内 `go test` 的真实输出；空仓库场景实际上零容器启动（准备阶段即失败）。
-- **日志回放**：上文 sabotage 分支与过滤守卫核验。脚本为 TEMP 中的临时副本，只改动被
-  sabotage 的常量/参数或把容器执行替换为预置日志；固定测试输出在固定提交上确定性不变，
-  回放与实跑产生相同的判定输入；异常样例（重复/双标记 `--- FAIL` 行）不可能由固定测试
-  真实产生，只能由回放构造。回放不启动任何容器。
+- **准备故障注入**：上文 sabotage 分支核验。脚本为 TEMP 中的临时副本，只改动一个常量或
+  一处参数（测试 SHA 常量、`$testRel`、tar 参数），`git`/`tar` 仍是**真实进程**并对真实
+  样例执行，容器循环因记录到准备矛盾而整体跳过——**不属于日志回放**，没有任何预置测试
+  输出，run-* 目录内实测 0 个 `test.*.log`。
+- **日志回放**：上文过滤守卫核验。脚本为 TEMP 中的临时副本，仅把容器执行替换为预置日志；
+  固定测试输出在固定提交上确定性不变，回放与实跑产生相同的判定输入；异常样例（重复/
+  双标记 `--- FAIL` 行）不可能由固定测试真实产生，只能由回放构造。回放不启动任何容器。
 
 ### 本轮仓库验证
 
@@ -529,6 +537,36 @@ control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均�
 8 个包 `ok`，含既有验收测试 `internal/evaluation/checkout_expectations_test.go`）、
 `git diff --check`，全部通过。本轮脚本无改动；第 1–3 轮加入的「未执行」记录经本轮三个
 场景、空仓库与 sabotage 分支实测复核通过。
+
+## 第 10 轮修订记录（脱敏，摘要退出列修复 + README 复跑方法）
+
+本轮只修两处，不改变固定提交、测试 SHA-256、镜像摘要、容器隔离参数与退出码语义：
+
+- `run-invalid-env.ps1`：当一版容器已执行、另一版 docker 进程启动失败时，已执行版本的
+  **真实退出码现在写入摘要退出列**（此前该分支下 `badExit`/`fixedExit` 的 `exit=` 为空）。
+  判定仍为 `INVALID`（退出码 1）；未达容器的版本退出列保持为空（`n/a`），与
+  `run-repro.ps1` / `run-inconclusive.ps1` 直接输出 `$v['ExitCode']` 的行为一致。
+- `README.md`：上文「复跑命令（PowerShell）」改用**唯一临时目录**（样例仓库与三个 RunRoot
+  各一个 GUID 命名目录，传 `-RunRoot`），不再创建或递归删除固定的
+  `%TEMP%\checkout-sample`、`%TEMP%\checkout-l2-*` 路径；并把**准备故障注入**与**日志回放**
+  分开记录（见上文「Docker 实跑、准备故障注入与日志回放的区分」）。
+
+实测环境：Windows，PowerShell 5.1，Docker 29.6.1，镜像 `golang@sha256:1699c10…e052`
+（linux/amd64，本机预置，`--pull=never`）。本轮实测（均为真实执行，非预期推演）：
+
+1. 空仓库「未执行」回归：唯一临时目录中 `git init`（只 init、不 commit）后依次复跑三脚本
+   （各自唯一 RunRoot），均退出 **1**、判定 `INVALID`；`badStatus` / `fixedStatus` 均为
+   `NOT_RUN (git archive failed)`，退出列无容器退出码，run-* 目录内 0 个 `test.*.log`，
+   `Reason` 记录 `git archive failed … fatal: not a tree object`。
+2. 混合场景（一版已有 ExitCode、另一版 docker 启动失败）：TEMP 中的临时副本
+   （与正式脚本逐字一致，仅把坏版 docker 换为本地退出 1 的替身进程、修补版换为不存在的
+   可执行文件名），实测退出 **1**、判定 `INVALID`；摘要中坏版 `exit=1`（真实退出码写入退出列，
+   不留空）、`fixedStatus` 为 `NOT_RUN (docker could not be started)`、修补版退出列 `n/a`。
+3. `git diff --check` 退出 0。
+
+未执行项：真实 Docker Desktop 下「一版容器执行成功、另一版 docker 进程启动失败」的组合
+无法稳定注入，第 2 项以临时替身副本回放验证（与正式脚本逐字一致，仅替换进程入口）；
+`git`/`tar` 完全无法启动的分支仍未单独实测（记录路径与空仓库共用同一段代码）。
 
 ## 未执行项（后续轮次）
 

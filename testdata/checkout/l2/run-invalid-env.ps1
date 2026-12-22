@@ -24,10 +24,12 @@ Preparation failures are recorded, never thrown past the summary: if git or
 tar cannot be started, git archive or tar extraction fails, the fixed test
 file is missing, or the pinned SHA-256 does not match, that version is
 recorded as NOT_RUN in the summary with the concrete reason (including git
-or tar not being startable at all), the exit column stays empty (no
-container, no exit code) and no test log is written for it. Containers start
-only after both versions' preparation passed; the verdict is then INVALID
-(exit 1).
+or tar not being startable at all) and no test log is written for it. The
+exit column stays empty only for a version that never reached a container;
+if one version's container already ran and the other version's docker process
+could not be started, the version that ran keeps its real exit code in the
+exit column. Containers start only after both versions' preparation passed;
+the verdict is then INVALID (exit 1).
 
 Verdict rules:
   INVALID       the pinned test SHA-256 check failed, docker reported an
@@ -281,7 +283,9 @@ foreach ($v in $versions) {
     if ($contradictions.Count -gt 0) {
         if ($v.Contains('ExitCode')) {
             # The container actually ran (another version failed later);
-            # keep the real exit code, but no evidence is evaluated.
+            # keep the real exit code in the exit column (it must not be
+            # left empty), but no evidence is evaluated.
+            $v.Exit = $v['ExitCode']
             $v.Damage = 'container ran, but the evidence was not evaluated (see Reason lines)'
         }
         else {
