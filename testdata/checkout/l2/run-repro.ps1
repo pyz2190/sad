@@ -24,7 +24,11 @@ The verdict follows testdata/checkout/expected.md:
   INVALID       the evidence contradicts the expectations: missing image,
                 test-file hash mismatch, docker failure, build/environment
                 error, wrong exit code, wrong failure set or a regression
-                identifier appearing where it must not.
+                identifier appearing where it must not. A version whose
+                preparation failed (git archive, tar extraction, missing test
+                file or SHA-256 mismatch) never reaches a container: it is
+                recorded as NOT_RUN in the summary with the concrete failure
+                reason, and the run is judged INVALID.
   INCONCLUSIVE  the expectations could not be confirmed, but nothing
                 contradicts them either (for example `no tests to run` or
                 missing === RUN evidence).
@@ -160,27 +164,38 @@ $versions = @(
 )
 
 foreach ($v in $versions) {
+    # Every version starts as NOT_RUN; it only becomes RUN after its container
+    # actually executed. Preparation failures keep NOT_RUN and record the
+    # concrete reason in the INVALID verdict and the summary.
+    $v.Status = 'NOT_RUN'
     $dir = Join-Path $runDir $v.Name
     [void](New-Item -ItemType Directory -Path $dir -Force)
     $tar = Join-Path $dir 'commit.tar'
     $archive = Invoke-Process -FileName 'git' -Arguments @('-C', $SampleRepo, 'archive', '--format=tar', $v.Sha, '-o', $tar)
     if ($archive.ExitCode -ne 0) {
-        throw "git archive failed for $($v.Sha): $($archive.StdErr)"
+        Add-Invalid "git archive failed for the $($v.Name) commit $($v.Sha) (exit $($archive.ExitCode)): $($archive.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
     }
     $untar = Invoke-Process -FileName 'tar' -Arguments @('-xf', $tar, '-C', $dir)
     if ($untar.ExitCode -ne 0) {
-        throw "tar extraction failed for $($v.Sha): $($untar.StdErr)"
+        Add-Invalid "tar extraction failed for the $($v.Name) commit $($v.Sha) (exit $($untar.ExitCode)): $($untar.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
     }
     Remove-Item -LiteralPath $tar -Force
 
     $testFile = Join-Path $dir ($testRel -replace '/', '\')
     if (-not (Test-Path -LiteralPath $testFile)) {
         Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel"
+        $v.Status = "NOT_RUN ($testRel missing)"
         continue
     }
     $hash = (Get-FileHash -LiteralPath $testFile -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($hash -ne $TestSha256.ToLowerInvariant()) {
         Add-Invalid "fixed test SHA-256 mismatch in $($v.Name) commit: got $hash, want $TestSha256"
+        $v.Status = 'NOT_RUN (fixed test SHA-256 mismatch)'
+        continue
     }
 }
 
@@ -220,10 +235,11 @@ if ($contradictions.Count -eq 0) {
         $v.ExitCode = $run.ExitCode
         $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
         $v.DockerStdErr = $run.StdErr
+        $v.Status = 'RUN'
     }
 }
 else {
-    Write-Output 'Skipping container runs: fixed test SHA-256 verification failed before Docker.'
+    Write-Output 'Skipping container runs: preparation failed before Docker (see INVALID reasons below).'
 }
 
 # --- 4. Compare against testdata/checkout/expected.md ------------------------
@@ -407,6 +423,9 @@ $summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before
 $summary += "Image        : $Image"
 foreach ($v in $versions) {
     # Indexer access: ExitCode is absent when container runs were skipped.
+    # Status records whether the version ran (RUN) or never reached a
+    # container (NOT_RUN plus the concrete preparation failure).
+    $summary += ("{0,-12} : {1}" -f "$($v.name)Status", $v['Status'])
     $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
 }
 $summary += "BadFailLine  : $badFailLine"
@@ -416,7 +435,9 @@ foreach ($r in $reasons) {
     $summary += "Reason       : $r"
 }
 $summary += "RunDir       : $runDir"
-$summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
+if (@($versions | Where-Object { $null -ne $_['ExitCode'] }).Count -gt 0) {
+    $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
+}
 $summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
 [System.IO.File]::WriteAllText((Join-Path $runDir 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
