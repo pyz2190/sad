@@ -1,0 +1,57 @@
+package payment
+
+import (
+	"errors"
+
+	"github.com/example/checkout/internal/payment"
+)
+
+// maxRetryAttempts bounds how many times a retryable charge is attempted.
+const maxRetryAttempts = 3
+
+// Charge writes one payment. Only errors that wrap payment.ErrRetryable are
+// attempted again; every other error is returned after a single attempt.
+func Charge(db payment.DB, req payment.ChargeRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	var err error
+	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
+		if err = db.InsertCharge(req); err == nil {
+			return nil
+		}
+		if !errors.Is(err, payment.ErrRetryable) {
+			return err
+		}
+	}
+	return err
+}
+
+// ChargeWithAttempts is the fixed-charge path of the sample. It crosses the
+// read-only attempt boundary once per attempt and refuses unsafe operations
+// there, so they never reach the database. Only errors that wrap
+// payment.ErrRetryable are attempted again; every other error is returned
+// after a single attempt.
+func ChargeWithAttempts(db payment.DB, attempts payment.Attempts, req payment.ChargeRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	var err error
+	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
+		if err = attempts.Attempt(req); err != nil {
+			return err
+		}
+		if err = db.InsertCharge(req); err == nil {
+			return nil
+		}
+		if !errors.Is(err, payment.ErrRetryable) {
+			return err
+		}
+	}
+	return err
+}
+
+// IsRetryable reports whether a failed charge may be attempted again.
+func IsRetryable(err error) bool {
+	return errors.Is(err, payment.ErrRetryable)
+}
