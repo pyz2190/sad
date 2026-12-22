@@ -267,10 +267,11 @@ if ($status -ne '') {
     throw "working tree is not clean after generation: $status"
 }
 
-[pscustomobject]@{
-    Repository  = $Target
-    BadCommit   = $badSha
-    FixedCommit = $fixedSha
-    TestSha256  = Get-BytesSha256 (Get-FileBytes (Join-Path $Target $testRel))
-    RulesSha256 = Get-BytesSha256 (Get-FileBytes (Join-Path $Target $rulesRel))
-} | Format-List
+# Emit plain text so callers can read the same fields even when the host enables color.
+$testSha = Get-BytesSha256 (Get-FileBytes (Join-Path $Target $testRel))
+$rulesSha = Get-BytesSha256 (Get-FileBytes (Join-Path $Target $rulesRel))
+"Repository  : $Target"
+"BadCommit   : $badSha"
+"FixedCommit : $fixedSha"
+"TestSha256  : $testSha"
+"RulesSha256 : $rulesSha"
