@@ -440,9 +440,102 @@ control 写出恰好 1 份过滤日志；三个异常变体均不写（实测确
 改动，第 4 轮实测结果（正常复现 `PASS` 退出码 0；环境损坏 `INVALID` 退出码 1，两版容器
 退出码 1/1）继续有效。
 
+## 第 9 轮实测记录（脱敏，三场景独立复跑 + 空仓库「未执行」复跑 + 守卫回放）
+
+本轮只修订本 README，脚本无改动（相对开发基线 `f28da61…` 的脚本改动是第 1–3 轮加入的
+「未执行」记录，本轮以实跑与回放复核）。实测环境：Windows，PowerShell 5.1，Docker 29.6.1，
+镜像 `golang@sha256:1699c10…e052`（linux/amd64，`--pull=never`，`docker image inspect`
+确认本机已预置）。样例为本轮从空目录新生成一次（`generate.ps1` 退出码 0），坏版
+`9390f8f…`、修补版 `d268218…` 与固定测试 SHA-256 `14745e05…` 均与 `testdata/checkout/README.md`
+一致，两份导出核对一致后才进容器。
+
+### Docker 实跑 · 三场景按 `expected.md` 独立复跑
+
+| 场景 | 脚本 | RunDir | 实测退出码 | 判定 | 判定依据 |
+| --- | --- | --- | --- | --- | --- |
+| 正常复现 | `run-repro.ps1` | `run-20261222T150725-d80235f5` | 0 | `PASS` | 坏版退出 1，全量输出唯一 `--- FAIL: TestChargeRetriesLockContention (0.00s)`，失败块含 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1`；修补版退出 0；六项逐名 `=== RUN` + `--- PASS`；无回归标识 |
+| 环境损坏 | `run-invalid-env.ps1` | `run-20261222T150738-f32058d0` | 1 | `INVALID` | 两版容器退出码均为 **1（坏版 1 / 修补版 1）**；两版均无 `=== RUN`，报 `failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system` |
+| 证据不足 | `run-inconclusive.ps1` | `run-20261222T150745-c77d4b4c` | 2 | `INCONCLUSIVE` | 坏版退出 1、修补版退出 0；确认块（`=== RUN` 第 2 行、`--- FAIL` 第 4 行）内同时携带两标识的行恰 1 条（第 3 行，共 27 行），被整体移除；判定输入中两标识均 0 处，其余判定输入全部保留 |
+
+### 空仓库「未执行」复跑方法（#16 缺口；复跑装置为 Docker 实跑脚本，零容器）
+
+空 Git 仓库没有任何提交，两个固定提交都不存在。复跑方法（PowerShell）：
+
+```powershell
+$empty = Join-Path $env:TEMP 'checkout-empty'
+Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $empty -Force | Out-Null
+git -C $empty init   # 只 init、不 commit：固定提交缺失
+foreach ($s in 'run-repro', 'run-invalid-env', 'run-inconclusive') {
+  powershell -NoProfile -ExecutionPolicy Bypass -File "testdata/checkout/l2/$s.ps1" -SampleRepo $empty
+  # 期望退出码 1：Verdict INVALID；badStatus / fixedStatus 均为 NOT_RUN (git archive failed)
+}
+```
+
+三个脚本实测均退出 **1**、判定 `INVALID`（RunDir 依次为 `run-20261222T150803-6243f46b`、
+`run-20261222T150808-d379fb16`、`run-20261222T150813-aa0d6529`，RunRoot 分别为
+`%TEMP%\checkout-l2-empty-*`）。脱敏摘要要点：
+
+- `badStatus` / `fixedStatus` 均为 `NOT_RUN (git archive failed)`——两版都**未执行**，各自单独成行记录；
+- 两版的退出列均无容器退出码（`run-repro` / `run-inconclusive` 的 `exit=` 后为空，`run-invalid-env` 为 `exit=n/a`）；
+- 摘要无 `Logs` 行，`run-*` 目录下没有 `test.*.log`，也没有 `test.judgment-filtered.log`——两版都未启动 Docker、无任何测试输出；
+- `Reason` 记录具体准备失败原因：`git archive failed for the bad commit 9390f8f… (exit 128): fatal: not a tree object: 9390f8f…`（修补版同理，`d268218…`）。
+
+任一版本的准备失败都会同时阻止两版启动容器：Docker 循环只在准备阶段未记录任何矛盾时执行，
+因此坏版准备失败时修补版同样保持 `NOT_RUN`，不产生容器退出码或测试日志。
+
+### 其余准备失败分支按同一方式记录（临时 sabotage 副本，位于 TEMP、不入库）
+
+用只改一个常量或一处参数的 `run-repro.ps1` 临时副本复跑（样例为同一份固定样例），三个分支
+均判定 `INVALID`、实测退出码 **1**，两版均 `NOT_RUN` 且带具体原因，run-* 目录内
+`test.*.log` 实测为 0 个（未启动 Docker）：
+
+| 分支 | sabotage 方式 | badStatus / fixedStatus | Reason 要点 |
+| --- | --- | --- | --- |
+| 固定测试 SHA-256 不匹配 | 测试 SHA 常量改为全 0 | `NOT_RUN (fixed test SHA-256 mismatch)` | `fixed test SHA-256 mismatch in bad commit: got 14745e05…, want 000…000`（修补版同理） |
+| 固定测试文件缺失 | `$testRel` 改为不存在的路径 | `NOT_RUN (service/payment/nope_test.go missing)` | `bad commit 9390f8f… does not contain service/payment/nope_test.go as a regular file`（修补版同理） |
+| 解包失败 | tar 参数指向不存在的归档 | `NOT_RUN (tar extraction failed)` | `tar extraction failed for the bad commit 9390f8f… (exit 1): tar: .nope: Not found in archive`（修补版同理） |
+
+### 过滤守卫 · 日志回放核验（非 Docker 实跑）
+
+四种核验用**临时回放副本**执行（位于 TEMP、不入库；与正式脚本逐字一致，仅把容器执行替换为
+预置日志回放——control 的坏版预置日志即本轮 Docker 实跑的真实原始日志，固定测试输出在固定
+提交上确定性不变，而重复/双标记的 `--- FAIL` 行不可能由固定测试真实产生，故异常样例用回放
+构造）。判定、过滤、写日志逻辑与正式脚本完全相同：
+
+| 变体 | 预置坏版日志差异 | 实测退出码 | 判定 | 过滤日志 | `Removal` 记录 |
+| --- | --- | --- | --- | --- | --- |
+| control（对照） | 无（真实日志原样回放） | 2 | `INCONCLUSIVE` | **写出（1 个）** | `removed exactly 1 line (line 3 of 27) from the confirmed TestChargeRetriesLockContention failure block (=== RUN at line 2, --- FAIL at line 4)` |
+| dup-fail（重复失败行） | 目标 `--- FAIL` 行重复出现（共 2 条） | 1 | `INVALID` | **未写出（0 个）** | `failed: 2 '--- FAIL: TestChargeRetriesLockContention' lines in the raw log; the failure block is not unique and nothing was removed` |
+| marked-end（结束行带双标记） | 目标 `--- FAIL` 结束行追加双标记（块内断言行仍在） | 1 | `INVALID` | **未写出（0 个）** | `failed: the target --- FAIL boundary line carries both markers; nothing removed` |
+| subtest-marked（块内缩进双标记行） | 块内插入缩进的 `    --- FAIL: TestChargeRetriesLockContention/sub` 双标记行 | 1 | `INVALID` | **未写出（0 个）** | `failed: a structural result line appears inside the target failure block; nothing removed` |
+
+control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均不写（实测确认为 0 个
+文件），即未确认唯一移除时不产生任何「断言缺失」的判定输入，过滤守卫行为与第 7、8 轮一致。
+
+### Docker 实跑与日志回放的区分
+
+- **Docker 实跑**：上文三场景复跑与空仓库三脚本复跑。两版各进一个一次性容器
+  （`--pull=never`、`--network none`、linux/amd64、非 root、只读 `/work` 挂载），判定基于
+  容器内 `go test` 的真实输出；空仓库场景实际上零容器启动（准备阶段即失败）。
+- **日志回放**：上文 sabotage 分支与过滤守卫核验。脚本为 TEMP 中的临时副本，只改动被
+  sabotage 的常量/参数或把容器执行替换为预置日志；固定测试输出在固定提交上确定性不变，
+  回放与实跑产生相同的判定输入；异常样例（重复/双标记 `--- FAIL` 行）不可能由固定测试
+  真实产生，只能由回放构造。回放不启动任何容器。
+
+### 本轮仓库验证
+
+`gofmt`（无格式差异）、`go vet ./...`、`go build ./...`、`go test -count=1 ./...`（全量
+8 个包 `ok`，含既有验收测试 `internal/evaluation/checkout_expectations_test.go`）、
+`git diff --check`，全部通过。本轮脚本无改动；第 1–3 轮加入的「未执行」记录经本轮三个
+场景、空仓库与 sabotage 分支实测复核通过。
+
 ## 未执行项（后续轮次）
 
 - `internal/evaluation/` 下的 L2 专用 Go 验收测试未新增（既有 Go 验收测试
   `internal/evaluation/checkout_expectations_test.go` 已随全量 `go test -count=1 ./...`
   实跑；L2 三场景的验收由本目录三个 PowerShell 脚本在 Docker 中实跑承担）。
-- 后续轮次如需复核，可按上文"复跑命令（PowerShell）"重新执行三个场景。
+- 后续轮次如需复核，可按上文"复跑命令（PowerShell）"重新执行三个场景；空仓库「未执行」
+  场景可按第 9 轮记录中的"空仓库「未执行」复跑方法"复跑。
+- `git` / `tar` 完全无法启动（进程启动失败）的分支本轮未单独实测；其 `NOT_RUN` 记录路径与
+  空仓库、解包失败等准备失败共用同一段代码（第 1–3 轮已加入，第 9 轮复核了其余分支）。
