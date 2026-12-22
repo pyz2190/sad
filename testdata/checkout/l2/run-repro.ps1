@@ -237,14 +237,22 @@ foreach ($v in $versions) {
 #   - a per-version --cidfile written by the docker client only once the
 #     container exists, and
 #   - a first stdout line `DOCKER-START-PROBE-<random token>` that only the
-#     started container's `sh -c` can print; the token is unique per version
-#     and never stored in any file the container mounts, so the token echoed
-#     in /proc/1/cmdline is not counted (the whole line must match exactly).
-# Only when both pieces of evidence are present is the version marked RUN with
-# its real container exit code. Otherwise it stays NOT_RUN, no container exit
-# code is recorded, and the INVALID reason carries the actual docker client
-# error. The fixed test command (`go test -count=1 -v ./...`) and the isolation
-# arguments are unchanged; the probe only runs `sh -c` around that command.
+#     started container's `sh -c` can print; the token is unique per version,
+#     the probe prints nothing else (never /proc/1/cmdline) and the token is
+#     never stored in any file the container mounts, so a complete line equal
+#     to the token can only come from the started container's own shell.
+# Only when both pieces of evidence are present, and the test command produced
+# its own `=== RUN` output, is the version marked RUN with its real container
+# exit code. Otherwise it stays NOT_RUN, no container exit code is recorded,
+# and the INVALID reason carries the actual docker client error. The fixed test
+# command (`go test -count=1 -v ./...`) and the isolation arguments are
+# unchanged; the probe only runs `sh -c` around that command.
+#
+# Once a container did start, the docker client's stderr is no longer a start
+# diagnostic: any remaining stderr (e.g. a daemon-side error reported after the
+# container exited) is kept in DockerStdErr and judged INVALID in section 4.
+# A probe line must be the very first output line and the test output must
+# contain `=== RUN` or the probe alone is not treated as proof of a real run.
 
 $containerExitCodes = @{}
 $containerRun = $false
@@ -254,14 +262,15 @@ if ($contradictions.Count -eq 0) {
         $mount = $dir -replace '\\', '/'
         $token = [guid]::NewGuid().ToString('N')
         $probeLine = "DOCKER-START-PROBE-$token"
-        # The container-side probe prints the PID 1 command line (which carries
-        # this version's marker $0, followed by a newline) and then the marker
-        # itself on its own line; `exec "$@"` then replaces the shell with the
-        # unchanged `go test -count=1 -v ./...`. The marker never exists in a
-        # file the container mounts and the token is unique per version, so a
-        # complete output line equal to the marker can only come from the
-        # started container's own shell.
-        $probeScript = '[ -r /proc/1/cmdline ] && tr ''\0'' '' '' < /proc/1/cmdline; echo; echo "$0"' + "`n" + 'exec "$@"'
+        # The container-side probe prints only this version's unique marker
+        # (passed as $0) on its own line; it does not print /proc/1/cmdline.
+        # `exec "$@"` then replaces the shell with the unchanged
+        # `go test -count=1 -v ./...`. The marker never exists in a file the
+        # container mounts and the token is unique per version, so a complete
+        # output line equal to the marker can only come from the started
+        # container's own shell. The probe line is not test output and is
+        # dropped from the judgment input; the raw logs stay as written.
+        $probeScript = 'echo "$0"' + "`n" + 'exec "$@"'
         $cidFile = Join-Path $dir 'container.cid'
         $args = @(
             'run', '--rm',
@@ -297,15 +306,15 @@ if ($contradictions.Count -eq 0) {
         $outLines = @(Get-Lines (Join-Path $dir 'test.out.log'))
         $errLines = @(Get-Lines (Join-Path $dir 'test.err.log'))
         $clientErr = $run.StdErr.Trim()
-        # Container-side start evidence. The probe marker must appear as its own
-        # complete output line (printed by the started container's shell, never
-        # present in any mounted file), and the cidfile must hold a container ID.
+        # Container-side start evidence. The probe marker must appear as the
+        # very first complete output line (printed by the started container's
+        # shell, never present in any mounted file), the cidfile must hold a
+        # container ID, and the remaining stdout must carry real `=== RUN`
+        # evidence from the test command (the probe alone does not prove that
+        # the test command produced its output).
         $probeIdx = -1
-        for ($i = 0; $i -lt $outLines.Count; $i++) {
-            if ($outLines[$i].TrimEnd() -eq $probeLine) {
-                $probeIdx = $i
-                break
-            }
+        if ($outLines.Count -gt 0 -and $outLines[0].TrimEnd() -eq $probeLine) {
+            $probeIdx = 0
         }
         $probeSeen = ($probeIdx -ge 0)
         $cid = ''
@@ -313,31 +322,37 @@ if ($contradictions.Count -eq 0) {
             $cid = ((Get-Content -LiteralPath $cidFile -Raw -Encoding UTF8) -replace '\s', '')
         }
         $cidValid = ($cid -match '^[0-9a-f]{64}$')
-        if ($probeSeen -and $cidValid) {
-            # The container was started: its exit code and output are the
-            # container's own result. The probe lines are not test output and
-            # are dropped from the judgment input; the raw logs stay as written.
-            $testLines = @()
-            for ($i = 0; $i -lt $outLines.Count; $i++) {
-                if ($i -ne $probeIdx) {
-                    $testLines += $outLines[$i]
-                }
+        $testLines = @()
+        for ($i = 0; $i -lt $outLines.Count; $i++) {
+            if ($i -ne $probeIdx) {
+                $testLines += $outLines[$i]
             }
-            $testLines += $errLines
+        }
+        $testLines += $errLines
+        $runSeen = (@($testLines | Where-Object { $_ -match '^\s*=== RUN\s' }).Count -gt 0)
+        if ($probeSeen -and $cidValid -and $runSeen) {
+            # The container was started and the test command produced its own
+            # `=== RUN` output. The container's exit code and output are its own
+            # result. Only the single probe line is dropped from the judgment
+            # input; the raw logs stay as written. The docker client's stderr is
+            # kept in DockerStdErr: after a real start any stderr is a
+            # daemon/client error reported around the run and is judged INVALID.
             $v.ExitCode = $run.ExitCode
             $v.Lines = $testLines
-            $v.DockerStdErr = ''
+            $v.DockerStdErr = $run.StdErr
             $v.Status = 'RUN'
             $containerRun = $true
             $containerExitCodes[$v.Name] = $run.ExitCode
         }
         else {
             # Docker client started but no container-side start evidence: the
-            # container never ran. No container exit code is recorded; the
-            # actual connection/client error is the INVALID reason.
+            # container never ran (or the test command never produced output).
+            # No container exit code is recorded; the actual connection/client
+            # error is the INVALID reason.
             $evidence = @()
             if ($probeSeen) { $evidence += 'container start probe line seen' } else { $evidence += 'container start probe line missing' }
             if ($cidValid) { $evidence += "cidfile $cid" } else { $evidence += 'cidfile missing or invalid' }
+            if ($runSeen) { $evidence += 'test === RUN output seen' } else { $evidence += 'no test === RUN output' }
             $detail = if ($clientErr.Length -gt 0) { $clientErr } else { '(docker client wrote no diagnostic to stderr)' }
             Add-Invalid ("docker did not start a container for the {0} version (Docker client exit {1}, {2}): {3}" -f $v.Name, $run.ExitCode, ($evidence -join ', '), $detail)
             $v.Status = 'NOT_RUN (docker did not start a container)'
