@@ -4,10 +4,11 @@
 
 - `run-repro.ps1` · **正常复现**：坏版失败、修补版通过、判定 `PASS`（见第 2、4 轮实测记录）。
 - `run-invalid-env.ps1` · **负向 · 环境损坏**：容器内 Go 缓存不可写，预期判定 `INVALID`。
-- `run-inconclusive.ps1` · **负向 · 证据不足**：固定测试及其执行不变，仅从判定输入移除坏版
-  `TestChargeRetriesLockContention` 失败块内同时携带 `CHECKOUT_LOCK_CONTENTION` 与
-  `committed=0 attempts=1` 的唯一一行，其余判定输入保留，预期判定 `INCONCLUSIVE`；该行无法
-  唯一定位时如实判 `INVALID`，绝不声称断言缺失。
+- `run-inconclusive.ps1` · **负向 · 证据不足**：固定测试及其执行不变，仅在确认坏版
+  `TestChargeRetriesLockContention` 的失败块**唯一且完整**（恰 1 行 `=== RUN`、以自己的
+  `--- FAIL` 行结束）后，从判定输入移除块内同时携带 `CHECKOUT_LOCK_CONTENTION` 与
+  `committed=0 attempts=1` 的唯一一行，其余判定输入保留，预期判定 `INCONCLUSIVE`；块或该行
+  无法唯一确认、或出现任何结构异常时如实判 `INVALID`，绝不声称断言缺失。
 
 三个脚本复用 `testdata/checkout/generate.ps1`（#9 固定）从空目录生成的独立样例仓库，核对
 坏版 `9390f8f48b59d9f79f5d6cbb950dc50084ceb614` 与修补版
@@ -65,21 +66,24 @@ noexec，`fork/exec` 编译出的测试二进制会报 `permission denied`。容
 ### run-inconclusive.ps1 · 证据不足 → INCONCLUSIVE
 
 固定测试及其执行**完全不变**（同一套测试、同一容器命令、同一镜像与挂载方式）；唯一差异是
-判定输入：先在坏版**原始输出**中定位 `TestChargeRetriesLockContention` 的失败块（`=== RUN`
-起、`--- FAIL` 止），再在块内找同时携带 `CHECKOUT_LOCK_CONTENTION` 与
-`committed=0 attempts=1` 的行；**当且仅当恰好一行**时把这一行从判定输入移除，其余判定输入
-（`=== RUN` 行、`--- FAIL` 行、通过数等）全部保留，因此若判定为 `INCONCLUSIVE`，只能由目标
-断言缺失触发。原始日志原样保留在 `bad/test.out.log`，被过滤后的判定输入另存为
-`bad/test.judgment-filtered.log`（仅在确认移除时写出）以便复核。判定逻辑仍**要求**目标断言
-证据，且"断言缺失"这一结论**必须由实测得出**（先确认唯一行已移除，再确认判定输入中两个
-标识均缺失），因此：
+判定输入：先在坏版**原始输出**中确认 `TestChargeRetriesLockContention` 的失败块**唯一且完整**
+（`=== RUN TestChargeRetriesLockContention` 恰好 1 行，块以自己的 `--- FAIL` 行结束），再在
+确认的块内找同时携带 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 的行；**当且仅当
+恰好一行**时把这一行从判定输入移除，其余判定输入（`=== RUN` 行、`--- FAIL` 行、通过数等）
+全部保留，因此若判定为 `INCONCLUSIVE`，只能由目标断言缺失触发。原始日志原样保留在
+`bad/test.out.log`，被过滤后的判定输入另存为 `bad/test.judgment-filtered.log`（仅在确认移除时
+写出）以便复核。判定逻辑仍**要求**目标断言证据，且"断言缺失"这一结论**必须由实测得出**
+（先确认唯一行已移除，再确认判定输入中两个标识均缺失），因此：
 
 - `INCONCLUSIVE`（退出码 2）：坏版退出 1、全量输出唯一 `--- FAIL` 归属
   `TestChargeRetriesLockContention`，修补版退出 0、无 `--- FAIL`，四项保护性回归与
-  `ExampleCharge` 逐名通过，唯一目标断言行已确认移除且判定输入中缺少目标断言证据。
+  `ExampleCharge` 逐名通过；且唯一目标断言行已从**确认的唯一完整失败块**中移除、过滤后目标
+  块内两个标识**均**缺失、除该缺失外无任何结构异常。
 - `INVALID`（退出码 1）：出现任何与预期矛盾的证据（退出码、失败集合、回归标识等不符）；
-  或目标断言行无法唯一定位（失败块缺失、候选行 0 条或多条）——此时**不移除任何行**，如实
-  记录原因，不声称断言缺失、不声称负向验证成功。
+  任何结构异常（`=== RUN` 行数、通过数、目标块在判定输入中不完整或无法定位、`no tests to
+  run` 等）；或目标断言行无法唯一确认（失败块缺失/不完整/不唯一、候选行 0 条或多条）——
+  此时**不移除任何行**；或移除后仍能在过滤输入中找到目标标识。以上均如实记录原因，不声称
+  断言缺失、不声称负向验证成功。
 - 绝不允许 `PASS`：没有目标断言证据时，坏版失败不能被当作验收通过。
 
 ## 复跑命令（PowerShell）
@@ -265,6 +269,56 @@ SHA-256 `14745e05…` 在两份导出中均核对一致后才进容器）。本�
 TestChargeRetriesLockContention failure block`，`INCONCLUSIVE` 的两条理由是判定阶段在过滤后
 输入上实测得出的，不是预设结论；若无法唯一定位，脚本将改判 `INVALID` 并如实记录，不会声称
 断言缺失。
+
+本轮仓库验证：`gofmt`（无格式差异）、`go vet ./...`、`go test -count=1 ./...`（全量，不带
+命名计数）、`go build ./...`、`git diff --check`，全部通过。正常复现与环境损坏脚本本轮未
+改动，第 4 轮实测结果（正常复现 `PASS` 退出码 0；环境损坏 `INVALID` 退出码 1，两版容器
+退出码 1/1）继续有效。
+
+## 第 6 轮实测记录（脱敏，证据不足脚本复核修正复跑）
+
+本轮仅修订并复跑证据不足场景（基线 dev `c6a41de2b393034c6e2e9e42a880fc6ee3eed8e2`；脚本修订
+提交 `0691ce01a8f3155b0c2ded9df6e86a4761089d5b`）。针对上一轮复核意见，`run-inconclusive.ps1`
+进一步收紧：
+
+1. 删行前置条件加严：先确认目标失败块**唯一且完整**——坏版原始输出中
+   `=== RUN TestChargeRetriesLockContention` 恰好 1 行，且该块以自己的
+   `--- FAIL: TestChargeRetriesLockContention` 行结束；随后才在确认的块内找同时携带两个标识
+   的唯一行。失败块缺失/不完整/不唯一、候选 0 条或多条时一律不移除任何行。
+2. 判定门控加严：结构异常（`=== RUN` 行数、通过数、目标块在判定输入中不完整或无法定位、
+   `no tests to run` 等）单独记为 `INVALID` 依据，不再混入 `INCONCLUSIVE` 证据；
+   `INCONCLUSIVE` 仅在 (a) 唯一目标断言行已确认移除、(b) 过滤后目标块内两个标识**均**缺失、
+   (c) 其余结构检查全部通过时给出；目标标识仍在过滤输入中、或只缺其中一个标识时，如实判
+   `INVALID` 并说明原因。
+
+实测环境：Windows，PowerShell 5.1，Docker 29.6.1，镜像
+`golang@sha256:1699c10…e052`（linux/amd64，`--pull=never`，本机已预置）。样例为
+`%TEMP%\checkout-sample`，坏版/修补版提交与固定测试 SHA-256 `14745e05…` 在两份导出中均核对
+一致后才进容器。
+
+### 正常路径 · 证据不足 → INCONCLUSIVE
+
+| 版本 | 容器内命令 | 实测容器退出码 | 实测证据（`run-20261222T103744-01406bfb`） |
+| --- | --- | --- | --- |
+| 坏版 | `go test -count=1 -v ./...` | 1 | 全量输出唯一 `--- FAIL: TestChargeRetriesLockContention (0.00s)`；确认块（`=== RUN` 第 2 行、`--- FAIL` 第 4 行）内同时携带两标识的行恰 1 条（第 3 行，共 27 行），被整体移除 |
+| 修补版 | `go test -count=1 -v ./...` | 0 | 无 `--- FAIL`，四项保护性回归与 `ExampleCharge` 逐名通过（判定输入未过滤） |
+
+脚本判定 `INCONCLUSIVE`、实测退出码 **2**（`badExit=1`、`fixedExit=0`）。判定依据（实测
+核验）：原始坏版日志 27 行，判定输入 26 行，差异恰好 1 行——被移除的唯一目标断言行
+（`charge_test.go:55: CHECKOUT_LOCK_CONTENTION: … committed=0 attempts=1 …`）；
+`CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1` 在原始日志各 1 处、判定输入中均
+0 处；判定输入仍保留 11 行 `=== RUN` 与 1 行 `--- FAIL`；除目标断言缺失的两条理由外无任何
+结构异常，`INCONCLUSIVE` 由过滤后输入上的实测得出而非预设，摘要 `Removal` 记录
+`removed exactly 1 line (line 3 of 27) from the confirmed TestChargeRetriesLockContention
+failure block (=== RUN at line 2, --- FAIL at line 4)`。
+
+### 守卫路径 · 定位失败 → INVALID
+
+用改动块内定位标记（`committed=0 attempts=1` → `attempts=9`）的临时脚本副本复跑
+（`run-20261222T103805-e5d33a96`，RunRoot `%TEMP%\checkout-l2-inconclusive-sabotage`）：确认块
+内无双标记行 → 不移除任何行、不写出 `test.judgment-filtered.log`（实测确认该文件不存在），
+判定 `INVALID`、实测退出码 **1**（`badExit=1`、`fixedExit=0`），理由如实记录为
+`no line carrying both markers in the confirmed target failure block`。
 
 本轮仓库验证：`gofmt`（无格式差异）、`go vet ./...`、`go test -count=1 ./...`（全量，不带
 命名计数）、`go build ./...`、`git diff --check`，全部通过。正常复现与环境损坏脚本本轮未
