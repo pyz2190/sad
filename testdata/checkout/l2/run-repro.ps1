@@ -15,10 +15,12 @@ commit d26821896b401d8ad912059d9e6d8715464bcdd3. For each commit the script
      --pull=never, --network none, a non-root user and a read-only mount.
 
 The verdict follows testdata/checkout/expected.md:
-  PASS          bad commit exits 1 with the single failure
-                TestChargeRetriesLockContention asserting CHECKOUT_LOCK_CONTENTION,
-                fixed commit exits 0, and all six tests (four protective
-                regressions, the target and ExampleCharge) actually ran in both.
+  PASS          bad commit exits 1 with exactly one '--- FAIL' line in the
+                full output, belonging to TestChargeRetriesLockContention and
+                asserting both CHECKOUT_LOCK_CONTENTION and
+                committed=0 attempts=1; fixed commit exits 0 with no '--- FAIL'
+                line; and the four protective regressions plus ExampleCharge
+                each report '--- PASS' by name in both versions.
   INVALID       the evidence contradicts the expectations: missing image,
                 test-file hash mismatch, docker failure, build/environment
                 error, wrong exit code, wrong failure set or a regression
@@ -29,7 +31,11 @@ The verdict follows testdata/checkout/expected.md:
 
 Exit code: 0 = PASS, 1 = INVALID, 2 = INCONCLUSIVE.
 
-The script never writes into the sample repository or the DevContext
+The two commits, the fixed test file SHA-256 and the image digest are script
+constants; they cannot be overridden from the command line. Containers start
+only after the fixed test file SHA-256 matched in both commits. Every run
+creates a fresh unique directory under -RunRoot; pre-existing content is never
+deleted. The script never writes into the sample repository or the DevContext
 worktree; all working data stays under -RunRoot.
 #>
 [CmdletBinding()]
@@ -37,19 +43,21 @@ param(
     # Path to the generated sample repository (from generate.ps1).
     [Parameter(Mandatory = $true)]
     [string]$SampleRepo,
-    # Fixed commits from #9; verified against testdata/checkout/expected.md.
-    [string]$BadSha = '9390f8f48b59d9f79f5d6cbb950dc50084ceb614',
-    [string]$FixedSha = 'd26821896b401d8ad912059d9e6d8715464bcdd3',
-    # Preset local image, referenced by digest only (--pull=never).
-    [string]$Image = 'docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052',
-    # Fixed test file SHA-256 (see testdata/checkout/README.md and expected.md).
-    [string]$TestSha256 = '14745e05219f32697afd58f4c23e4f001a366b3f45fde745a0d8a2ffb8966e6b',
-    # Temporary run root for archives, extracted trees and test logs.
+    # Base directory for this run's unique subdirectory (archives, extracted
+    # trees and test logs). Existing content is never deleted.
     [string]$RunRoot = (Join-Path $env:TEMP 'checkout-l2-run')
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# Fixed inputs from #9 and the preset local image. They are intentionally not
+# exposed as parameters: a caller cannot point the run at other commits, another
+# test file hash or another image digest.
+$BadSha = '9390f8f48b59d9f79f5d6cbb950dc50084ceb614'
+$FixedSha = 'd26821896b401d8ad912059d9e6d8715464bcdd3'
+$Image = 'docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052'
+$TestSha256 = '14745e05219f32697afd58f4c23e4f001a366b3f45fde745a0d8a2ffb8966e6b'
 
 $testRel = 'service/payment/charge_test.go'
 $testNames = @(
@@ -67,6 +75,8 @@ $targetId = 'CHECKOUT_LOCK_CONTENTION'
 
 $contradictions = @()
 $missingEvidence = @()
+$badFailLine = ''
+$targetAssert = 'not verified'
 
 function Add-Invalid {
     param([string]$Reason)
@@ -138,10 +148,11 @@ function Get-Lines {
 
 # --- 2. Export each commit and verify the fixed test SHA-256 -----------------
 
-if (Test-Path -LiteralPath $RunRoot) {
-    Remove-Item -LiteralPath $RunRoot -Recurse -Force
-}
-[void](New-Item -ItemType Directory -Path $RunRoot -Force)
+# Fresh, unique directory for this run; pre-existing content under -RunRoot is
+# never removed.
+$runId = 'run-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$runDir = Join-Path $RunRoot $runId
+[void](New-Item -ItemType Directory -Path $runDir -Force)
 
 $versions = @(
     @{ Name = 'bad';   Sha = $BadSha },
@@ -149,7 +160,7 @@ $versions = @(
 )
 
 foreach ($v in $versions) {
-    $dir = Join-Path $RunRoot $v.Name
+    $dir = Join-Path $runDir $v.Name
     [void](New-Item -ItemType Directory -Path $dir -Force)
     $tar = Join-Path $dir 'commit.tar'
     $archive = Invoke-Process -FileName 'git' -Arguments @('-C', $SampleRepo, 'archive', '--format=tar', $v.Sha, '-o', $tar)
@@ -175,9 +186,12 @@ foreach ($v in $versions) {
 
 
 # --- 3. One throwaway container per commit -----------------------------------
+# Containers start only after the fixed test file matched its pinned SHA-256
+# in both commits (any contradiction recorded above skips Docker entirely).
 
-foreach ($v in $versions) {
-    $dir = Join-Path $RunRoot $v.Name
+if ($contradictions.Count -eq 0) {
+    foreach ($v in $versions) {
+        $dir = Join-Path $runDir $v.Name
     $mount = $dir -replace '\\', '/'
     $args = @(
         'run', '--rm',
@@ -203,22 +217,26 @@ foreach ($v in $versions) {
     )
     $run = Invoke-Process -FileName 'docker' -Arguments $args `
         -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
-    $v.ExitCode = $run.ExitCode
-    $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
-    $v.DockerStdErr = $run.StdErr
+        $v.ExitCode = $run.ExitCode
+        $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
+        $v.DockerStdErr = $run.StdErr
+    }
+}
+else {
+    Write-Output 'Skipping container runs: fixed test SHA-256 verification failed before Docker.'
 }
 
 # --- 4. Compare against testdata/checkout/expected.md ------------------------
 
 foreach ($v in $versions) {
-    $name = $v.Name
-    $exit = $v.ExitCode
-    $lines = $v.Lines
-    $joined = ($lines -join "`n")
-
     if ($contradictions.Count -gt 0) {
         continue
     }
+    $name = $v.Name
+    $exit = $v['ExitCode']
+    $lines = $v['Lines']
+    $joined = ($lines -join "`n")
+
     if ($null -eq $exit) {
         Add-Invalid "docker did not run for the $name version"
         continue
@@ -243,15 +261,40 @@ foreach ($v in $versions) {
 
     $pass = @()
     $fail = @()
+    $results = @{}
     foreach ($t in $testNames) {
-        $ran = @($lines | Where-Object { $_ -match ('^\s*=== RUN\s+' + [regex]::Escape($t) + '\s*$') })
+        $esc = [regex]::Escape($t)
+        $ran = @($lines | Where-Object { $_ -match ('^\s*=== RUN\s+' + $esc + '\s*$') })
+        $p = @($lines | Where-Object { $_ -match ('^\s*--- PASS: ' + $esc + '\s') })
+        $f = @($lines | Where-Object { $_ -match ('^\s*--- FAIL: ' + $esc + '\s') })
+        $results[$t] = @{ Ran = $ran.Count; Pass = $p.Count; Fail = $f.Count }
         if ($ran.Count -ne 1) {
             Add-Inconclusive "${name}: expected exactly one '=== RUN $t', found $($ran.Count)"
         }
-        $p = @($lines | Where-Object { $_ -match ('^\s*--- PASS: ' + [regex]::Escape($t) + '\s') })
-        $f = @($lines | Where-Object { $_ -match ('^\s*--- FAIL: ' + [regex]::Escape($t) + '\s') })
+        if ($p.Count -gt 1) {
+            Add-Invalid "${name}: multiple '--- PASS: $t' lines"
+        }
+        if ($f.Count -gt 1) {
+            Add-Invalid "${name}: multiple '--- FAIL: $t' lines"
+        }
+        if ($p.Count -gt 0 -and $f.Count -gt 0) {
+            Add-Invalid "${name}: $t reported both --- PASS and --- FAIL"
+        }
         if ($p.Count -gt 0) { $pass += $t }
         if ($f.Count -gt 0) { $fail += $t }
+    }
+
+    # Every '--- FAIL' line in the full output must be accounted for.
+    $allFail = @($lines | Where-Object { $_ -match '^\s*--- FAIL:' })
+
+    # The four protective regressions and ExampleCharge must pass by name in
+    # both versions (whenever they actually ran).
+    $nonTarget = @($testNames | Where-Object { $_ -ne 'TestChargeRetriesLockContention' })
+    foreach ($t in $nonTarget) {
+        $r = $results[$t]
+        if ($r.Ran -eq 1 -and $r.Pass -ne 1) {
+            Add-Invalid "${name}: $t ran but did not report exactly one '--- PASS' (found $($r.Pass))"
+        }
     }
 
     foreach ($id in $regressionIds) {
@@ -264,14 +307,58 @@ foreach ($v in $versions) {
         if ($exit -ne 1) {
             Add-Invalid "bad commit: go test exit code $exit, want 1"
         }
+        if ($allFail.Count -ne 1) {
+            Add-Invalid "bad commit: expected exactly one '--- FAIL' line in the full output, found $($allFail.Count)"
+        }
+        elseif ($allFail[0] -notmatch '^\s*--- FAIL: TestChargeRetriesLockContention\s') {
+            Add-Invalid "bad commit: the single '--- FAIL' line does not belong to TestChargeRetriesLockContention: $($allFail[0].Trim())"
+        }
         if ($fail.Count -gt 1) {
-            Add-Invalid "bad commit: expected a single failure, got $($fail.Count): $($fail -join ', ')"
+            Add-Invalid "bad commit: expected a single failing test, got $($fail.Count): $($fail -join ', ')"
         }
         elseif ($fail.Count -eq 1 -and $fail[0] -ne 'TestChargeRetriesLockContention') {
             Add-Invalid "bad commit: unexpected failing test: $($fail -join ', ')"
         }
-        if ($joined -notmatch [regex]::Escape($targetId)) {
-            Add-Inconclusive "bad commit: target identifier $targetId not found in the failure output"
+
+        # The target test's own output block must contain both the failure
+        # identifier and the one-attempt/zero-commit assertion values.
+        $runIdx = $null
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*=== RUN\s+TestChargeRetriesLockContention\s*$') {
+                $runIdx = $i
+                break
+            }
+        }
+        if ($null -ne $runIdx) {
+            $block = @($lines[$runIdx])
+            for ($i = $runIdx + 1; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*--- FAIL: TestChargeRetriesLockContention\s') {
+                    $block += $lines[$i]
+                    break
+                }
+                if ($lines[$i] -match '^(=== RUN|--- PASS|--- FAIL|PASS|FAIL|ok)\b') {
+                    break
+                }
+                $block += $lines[$i]
+            }
+            $blockJoined = ($block -join "`n")
+            $hasId = $blockJoined -match [regex]::Escape($targetId)
+            $hasCounts = $blockJoined -match 'committed=0 attempts=1'
+            if (-not $hasId) {
+                Add-Inconclusive "bad commit: target identifier $targetId not found in the TestChargeRetriesLockContention output block"
+            }
+            if (-not $hasCounts) {
+                Add-Inconclusive "bad commit: 'committed=0 attempts=1' not found in the TestChargeRetriesLockContention output block"
+            }
+            if ($hasId -and $hasCounts) {
+                $targetAssert = "$targetId and committed=0 attempts=1 confirmed in the failing test block"
+            }
+            if ($allFail.Count -eq 1) {
+                $badFailLine = $allFail[0].Trim()
+            }
+        }
+        else {
+            Add-Inconclusive "bad commit: could not locate the TestChargeRetriesLockContention output block"
         }
         if ($pass.Count -ne 5) {
             Add-Inconclusive "bad commit: expected exactly 5 passing tests besides the target, found $($pass.Count)"
@@ -280,6 +367,9 @@ foreach ($v in $versions) {
     else {
         if ($exit -ne 0) {
             Add-Invalid "fixed commit: go test exit code $exit, want 0"
+        }
+        if ($allFail.Count -gt 0) {
+            Add-Invalid "fixed commit: unexpected '--- FAIL' line(s): $($allFail -join ' | ')"
         }
         if ($fail.Count -gt 0) {
             Add-Invalid "fixed commit: unexpected failing test(s): $($fail -join ', ')"
@@ -313,16 +403,20 @@ $summary += '=== L2 normal reproduction summary ==='
 $summary += "SampleRepo   : $SampleRepo"
 $summary += "BadCommit    : $BadSha"
 $summary += "FixedCommit  : $FixedSha"
-$summary += "TestSha256   : $TestSha256 (verified in both commits)"
+$summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before containers start)"
 $summary += "Image        : $Image"
 foreach ($v in $versions) {
-    $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v.ExitCode)
+    # Indexer access: ExitCode is absent when container runs were skipped.
+    $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
 }
+$summary += "BadFailLine  : $badFailLine"
+$summary += "TargetAssert : $targetAssert"
 $summary += "Verdict      : $verdict"
 foreach ($r in $reasons) {
     $summary += "Reason       : $r"
 }
-$summary += "Logs         : $RunRoot\bad\test.*.log, $RunRoot\fixed\test.*.log"
+$summary += "RunDir       : $runDir"
+$summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
 $text = $summary -join [Environment]::NewLine
 [System.IO.File]::WriteAllText((Join-Path $RunRoot 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output $text
