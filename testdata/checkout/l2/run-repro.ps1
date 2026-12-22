@@ -28,7 +28,8 @@ The verdict follows testdata/checkout/expected.md:
                 preparation failed (git archive, tar extraction, missing test
                 file or SHA-256 mismatch) never reaches a container: it is
                 recorded as NOT_RUN in the summary with the concrete failure
-                reason, and the run is judged INVALID.
+                reason (including git or tar not being startable at all), and
+                the run is judged INVALID.
   INCONCLUSIVE  the expectations could not be confirmed, but nothing
                 contradicts them either (for example `no tests to run` or
                 missing === RUN evidence).
@@ -122,7 +123,20 @@ function Invoke-Process {
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.Arguments = (($Arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' ')
-    $p = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+    }
+    catch {
+        # The executable could not be started at all (git/tar/docker missing
+        # or not launchable). Report it like any other preparation failure so
+        # the summary is still written, instead of throwing past it.
+        return @{
+            ExitCode    = $null
+            StdOut      = ''
+            StdErr      = ('' + $_.Exception.Message).Trim()
+            StartFailed = $true
+        }
+    }
     $out = New-Object System.IO.MemoryStream
     $copyOut = $p.StandardOutput.BaseStream.CopyToAsync($out)
     $errText = $p.StandardError.ReadToEndAsync()
@@ -136,9 +150,10 @@ function Invoke-Process {
         [System.IO.File]::WriteAllText($StdErrFile, $stderr, (New-Object System.Text.UTF8Encoding($false)))
     }
     return @{
-        ExitCode = $p.ExitCode
-        StdOut   = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
-        StdErr   = $stderr
+        ExitCode    = $p.ExitCode
+        StdOut      = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
+        StdErr      = $stderr
+        StartFailed = $false
     }
 }
 
@@ -172,12 +187,22 @@ foreach ($v in $versions) {
     [void](New-Item -ItemType Directory -Path $dir -Force)
     $tar = Join-Path $dir 'commit.tar'
     $archive = Invoke-Process -FileName 'git' -Arguments @('-C', $SampleRepo, 'archive', '--format=tar', $v.Sha, '-o', $tar)
+    if ($archive.StartFailed) {
+        Add-Invalid "git could not be started for the $($v.Name) commit $($v.Sha): $($archive.StdErr)"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
+    }
     if ($archive.ExitCode -ne 0) {
         Add-Invalid "git archive failed for the $($v.Name) commit $($v.Sha) (exit $($archive.ExitCode)): $($archive.StdErr.Trim())"
         $v.Status = 'NOT_RUN (git archive failed)'
         continue
     }
     $untar = Invoke-Process -FileName 'tar' -Arguments @('-xf', $tar, '-C', $dir)
+    if ($untar.StartFailed) {
+        Add-Invalid "tar could not be started for the $($v.Name) commit $($v.Sha): $($untar.StdErr)"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
+    }
     if ($untar.ExitCode -ne 0) {
         Add-Invalid "tar extraction failed for the $($v.Name) commit $($v.Sha) (exit $($untar.ExitCode)): $($untar.StdErr.Trim())"
         $v.Status = 'NOT_RUN (tar extraction failed)'
@@ -186,8 +211,8 @@ foreach ($v in $versions) {
     Remove-Item -LiteralPath $tar -Force
 
     $testFile = Join-Path $dir ($testRel -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $testFile)) {
-        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel"
+    if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) {
+        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel as a regular file"
         $v.Status = "NOT_RUN ($testRel missing)"
         continue
     }
@@ -232,6 +257,11 @@ if ($contradictions.Count -eq 0) {
     )
     $run = Invoke-Process -FileName 'docker' -Arguments $args `
         -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
+    if ($run.StartFailed) {
+        Add-Invalid "docker could not be started for the $($v.Name) version: $($run.StdErr)"
+        $v.Status = 'NOT_RUN (docker could not be started)'
+        continue
+    }
         $v.ExitCode = $run.ExitCode
         $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
         $v.DockerStdErr = $run.StdErr
