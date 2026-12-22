@@ -210,9 +210,9 @@ const checkoutGenerator = "../../testdata/checkout/generate.ps1"
 // fixture inputs (fixed identity, date, LF files, sha1 object format), not
 // copied from a candidate rule or matcher output.
 const (
-	checkoutBadSHA      = "975d3de4a755ff076fcac73eb3eaeca685c5c51c"
-	checkoutFixedSHA    = "30274b334fe640c978229346be50cd469a07c660"
-	checkoutBadTestBlob = "fdedf6e2a221a046bb9cccddda8e2ea7fce83ad7"
+	checkoutBadSHA      = "be9e8a97a89f9da62bfd4a64d6efbd4379622ab6"
+	checkoutFixedSHA    = "a01dfd72fd73c360f577d7761e4328f3e1167926"
+	checkoutBadTestBlob = "e9c5c5ea5bbfd0cdbc595430d8e64aab69731bb5"
 	checkoutBadRuleBlob = "01274fcd400711faf65bfae06406621e35be5804"
 )
 

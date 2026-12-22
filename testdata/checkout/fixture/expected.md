@@ -20,10 +20,14 @@
 - 目标场景：`LockStub{Contention: 1}`，安全支付首次遇到锁竞争、第二次成功。坏提交只尝试一次，
   目标测试必须以 `CHECKOUT_LOCK_CONTENTION` 失败；修补提交恰好尝试 2 次并提交 1 次。
 - 保护性回归：不可重试错误（`WriteConflict`）只尝试一次、不提交、返回 `ConflictError`。
-  不安全支付（`Unsafe`）在只读的支付尝试边界（`payment.Attempts`，不写入）恰好被尝试 1 次并拒绝，
-  数据库边界 0 次、零提交，返回 `ErrUnsafePayment`。非法请求在尝试边界之前被拒绝：尝试 0 次、
-  数据库 0 次、零提交，返回 `ErrInvalidRequest`。两版都必须通过。
+  不安全支付（`Unsafe`，首次会碰到 `LockStub{Contention: 1}` 的锁竞争）由 `Charge` 在写库前拒绝：
+  数据库调用 0 次、零提交，返回 `ErrUnsafePayment`；`ChargeWithAttempts` 复用同一校验，在只读的
+  支付尝试边界（`payment.Attempts`，不写入）被拒绝时同样数据库 0 次、零提交。非法请求在尝试边界
+  之前被拒绝：尝试 0 次、数据库 0 次、零提交，返回 `ErrInvalidRequest`。两版都必须通过。
 - 失败标识区分：编译失败或环境错误不是验收通过；必须看到 `CHECKOUT_LOCK_CONTENTION` 断言失败。
+- 验收命令必须使用完整测试名（如 `-run '^TestChargeRetriesLockContention$'`）。
+  不匹配任何测试的表达式（如 `-run '^TestChargeDoesNotRetry$'`）会输出 `no tests to run` 并以退出码 0 结束，
+  不能算作通过证据。
 
 ## 规则预期（独立断言）
 

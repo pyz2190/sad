@@ -14,7 +14,7 @@
 | `fixture/go.mod` | 示例模块 `github.com/example/checkout`（Go 1.22） |
 | `fixture/.devcontext/rules.json` | v1 规则清单：`payment.retry` + 4 条干扰项 |
 | `fixture/internal/payment/charge.go` | 支付领域类型、`Validate`、只读尝试边界 `Attempts` 与确定性锁竞争替身 `LockStub` |
-| `fixture/service/payment/charge.go` | 当前检出的坏提交实现：只尝试一次，不重试锁竞争；`ChargeWithAttempts` 先校验、穿过只读尝试边界 1 次再写库 |
+| `fixture/service/payment/charge.go` | 当前检出的坏提交实现（与 `variants/charge_bad.go.txt` 逐字节一致）：只尝试一次，不重试锁竞争；`Charge` 与 `ChargeWithAttempts` 共用 `checkAttempt`，写库前拒绝不安全操作并返回 `ErrUnsafePayment` |
 | `fixture/service/payment/charge_test.go` | 固定测试（目标 + 保护性回归 + 示例），两版内容一致 |
 | `fixture/variants/charge_bad.go.txt` | 坏提交实现副本（与 `service/payment/charge.go` 相同） |
 | `fixture/variants/charge_fixed.go.txt` | 修补提交实现：只对 `payment.ErrRetryable` 重试 |
@@ -95,15 +95,16 @@ cp variants/charge_bad.go.txt service/payment/charge.go
 - 坏版：`TestChargeRetriesLockContention` 以 `CHECKOUT_LOCK_CONTENTION` 断言失败（唯一失败）；
   `TestChargeDoesNotRetryNonRetryableError`、`TestChargeRejectsUnsafePayment`、
   `TestChargeRejectsInvalidRequest`、`TestChargeSucceedsWithoutContention`、`ExampleCharge` 通过。
-  坏版 `ChargeWithAttempts` 让不安全请求恰好穿过只读尝试边界 1 次、数据库 0 次、零提交并返回
-  `ErrUnsafePayment`；安全请求不重试的缺陷保留在 `Charge` 中。
+  坏版 `Charge` 与 `ChargeWithAttempts` 共用 `checkAttempt`：不安全请求（`Unsafe`）在写库前直接返回
+  `ErrUnsafePayment`，数据库 0 次、零提交，即使首次会碰到锁竞争也不会重试或写入；
+  安全请求不重试的缺陷保留在 `Charge` 中。
 - 修补版：目标测试与保护性回归全部通过。
 
 ## 第 14 轮验收记录：两版完整套件（临时副本）
 
 在同一轮内把 `testdata/checkout/fixture` 复制到工作树内两个独立临时副本（`bad/` 与 `fixed/`），
 `fixed/service/payment/charge.go` 换为 `variants/charge_fixed.go.txt`，随后确认两副本的
-`service/payment/charge_test.go` SHA-256 一致（`EBCE3D8D7EF6CE5BCB1CF9605A14C3AC2E3EFA886F26E09A93CABEDC8C3F9B23`）。
+`service/payment/charge_test.go` SHA-256 一致（`14745E05219F32697AFD58F4C23E4F001A366B3F45FDE745A0D8A2FFB8966E6B`）。
 实测环境：Windows，`go version go1.27.4 windows/amd64`，`git version 2.50.1.windows.1`。
 
 | 版本 | 命令（副本目录下） | 真实退出码 | 结果 |
@@ -143,9 +144,9 @@ cp variants/charge_bad.go.txt service/payment/charge.go
 New-Item -ItemType Directory -Path checkout-sample -Force | Out-Null
 powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.ps1 -Target checkout-sample
 # 输出示例：
-#   BadCommit   : 975d3de4a755ff076fcac73eb3eaeca685c5c51c
-#   FixedCommit : 30274b334fe640c978229346be50cd469a07c660
-#   TestSha256  : ebce3d8d7ef6ce5bcb1cf9605a14c3ac2e3efa886f26e09a93cabedc8c3f9b23
+#   BadCommit   : be9e8a97a89f9da62bfd4a64d6efbd4379622ab6
+#   FixedCommit : a01dfd72fd73c360f577d7761e4328f3e1167926
+#   TestSha256  : 14745e05219f32697afd58f4c23e4f001a366b3f45fde745a0d8a2ffb8966e6b
 #   RulesSha256 : a56c8f072a4e6af06dc80eb3d9bf33e9b93a14ebfc4cf5f70dd69afed65d23f3
 ```
 
@@ -156,8 +157,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File testdata/checkout/generate.p
 ## 按 SHA 检出并运行同一套示例测试
 
 ```powershell
-$bad   = '975d3de4a755ff076fcac73eb3eaeca685c5c51c'
-$fixed = '30274b334fe640c978229346be50cd469a07c660'
+$bad   = 'be9e8a97a89f9da62bfd4a64d6efbd4379622ab6'
+$fixed = 'a01dfd72fd73c360f577d7761e4328f3e1167926'
 
 # 坏提交：完整套件退出 1，唯一失败 TestChargeRetriesLockContention（CHECKOUT_LOCK_CONTENTION）
 git -C checkout-sample checkout $bad
@@ -200,8 +201,8 @@ go test -count=1 -v ./internal/evaluation/
 `generate.ps1`（`genA`、`genB`），核对两次输出的 SHA、`service/payment/charge_test.go` 与
 `.devcontext/rules.json` 的 blob 一致，然后分别按坏版、修补版 SHA 检出并运行同一套
 `go test -count=1 -v ./...`（坏版退出 1 且仅 `CHECKOUT_LOCK_CONTENTION`，修补版退出 0），
-最后用 `store.GitRuleStore.Load` 加载这两个实际生成的提交（四个提交共 `rules@975d3de`、
-`rules@30274b3`），逐条断言规则清单与独立真值表，并在 `unit-test` + `sqlite` 场景下确认
+最后用 `store.GitRuleStore.Load` 加载这两个实际生成的提交（四个提交共 `rules@be9e8a9`、
+`rules@a01dfd7`），逐条断言规则清单与独立真值表，并在 `unit-test` + `sqlite` 场景下确认
 `payment.lock_timeout` 适用、在目标场景不适用。该测试约 35 秒，包含两次 `generate.ps1`
 与编译测试二进制替身。加载器的 git 子进程通过一个仅对子进程添加
 `DEVCONTEXT_GIT_LAUNCHER=1` 的 Go 包装程序启动替身，不修改测试进程自身的环境变量，

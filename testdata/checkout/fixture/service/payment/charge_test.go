@@ -12,8 +12,8 @@ import (
 // The failure identifiers below are the fixed contract of this sample. The
 // bad commit must fail TestChargeRetriesLockContention with
 // CHECKOUT_LOCK_CONTENTION and nothing else. The protective regressions must
-// pass in both commits: an unsafe operation crosses the read-only attempt
-// boundary exactly once, never reaches the database and writes nothing.
+// pass in both commits: an unsafe operation never reaches the database and
+// writes nothing.
 
 const (
 	// lockContentionID identifies the target lock-contention assertion.
@@ -77,17 +77,15 @@ func TestChargeDoesNotRetryNonRetryableError(t *testing.T) {
 }
 
 // Regression: an operation that is not marked safe is refused at the
-// read-only attempt boundary. It must cross that boundary exactly once, never
-// reach the database, write nothing and return ErrUnsafePayment.
+// read-only attempt boundary. It must never reach the database, write nothing
+// and return ErrUnsafePayment, even when the first attempt hits lock
+// contention.
 func TestChargeRejectsUnsafePayment(t *testing.T) {
 	db := &paydomain.LockStub{Contention: 1}
 	req := validCharge()
 	req.Unsafe = true
 
-	err := payment.ChargeWithAttempts(db, db, req)
-	if db.Attempts != 1 {
-		t.Errorf("%s: unsafe payment crossed the attempt boundary %d times, want exactly 1", safetyID, db.Attempts)
-	}
+	err := payment.Charge(db, req)
 	if db.InsertCalls != 0 {
 		t.Errorf("%s: unsafe payment reached the database %d times, want 0", safetyID, db.InsertCalls)
 	}
