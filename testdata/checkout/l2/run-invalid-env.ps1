@@ -20,6 +20,15 @@ Expected outcome: the tests cannot run. The verdict must be INVALID
 (exit 1) with the observed environment error as evidence; it must never be
 PASS.
 
+Preparation failures are recorded, never thrown past the summary: if git or
+tar cannot be started, git archive or tar extraction fails, the fixed test
+file is missing, or the pinned SHA-256 does not match, that version is
+recorded as NOT_RUN in the summary with the concrete reason (including git
+or tar not being startable at all), the exit column stays empty (no
+container, no exit code) and no test log is written for it. Containers start
+only after both versions' preparation passed; the verdict is then INVALID
+(exit 1).
+
 Verdict rules:
   INVALID       the pinned test SHA-256 check failed, docker reported an
                 error, or a version ran no test (`=== RUN` absent) with a
@@ -108,7 +117,20 @@ function Invoke-Process {
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.Arguments = (($Arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' ')
-    $p = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+    }
+    catch {
+        # The executable could not be started at all (git/tar/docker missing
+        # or not launchable). Report it like any other preparation failure so
+        # the summary is still written, instead of throwing past it.
+        return @{
+            ExitCode    = $null
+            StdOut      = ''
+            StdErr      = ('' + $_.Exception.Message).Trim()
+            StartFailed = $true
+        }
+    }
     $out = New-Object System.IO.MemoryStream
     $copyOut = $p.StandardOutput.BaseStream.CopyToAsync($out)
     $errText = $p.StandardError.ReadToEndAsync()
@@ -122,9 +144,10 @@ function Invoke-Process {
         [System.IO.File]::WriteAllText($StdErrFile, $stderr, (New-Object System.Text.UTF8Encoding($false)))
     }
     return @{
-        ExitCode = $p.ExitCode
-        StdOut   = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
-        StdErr   = $stderr
+        ExitCode    = $p.ExitCode
+        StdOut      = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
+        StdErr      = $stderr
+        StartFailed = $false
     }
 }
 
@@ -150,33 +173,54 @@ $versions = @(
 )
 
 foreach ($v in $versions) {
+    # Every version starts as NOT_RUN; it only becomes RUN after its container
+    # actually executed. Preparation failures keep NOT_RUN and record the
+    # concrete reason in the INVALID verdict and the summary.
+    $v.Status = 'NOT_RUN'
     $dir = Join-Path $runDir $v.Name
     [void](New-Item -ItemType Directory -Path $dir -Force)
     $tar = Join-Path $dir 'commit.tar'
     $archive = Invoke-Process -FileName 'git' -Arguments @('-C', $SampleRepo, 'archive', '--format=tar', $v.Sha, '-o', $tar)
+    if ($archive.StartFailed) {
+        Add-Invalid "git could not be started for the $($v.Name) commit $($v.Sha): $($archive.StdErr)"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
+    }
     if ($archive.ExitCode -ne 0) {
-        throw "git archive failed for $($v.Sha): $($archive.StdErr)"
+        Add-Invalid "git archive failed for the $($v.Name) commit $($v.Sha) (exit $($archive.ExitCode)): $($archive.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
     }
     $untar = Invoke-Process -FileName 'tar' -Arguments @('-xf', $tar, '-C', $dir)
+    if ($untar.StartFailed) {
+        Add-Invalid "tar could not be started for the $($v.Name) commit $($v.Sha): $($untar.StdErr)"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
+    }
     if ($untar.ExitCode -ne 0) {
-        throw "tar extraction failed for $($v.Sha): $($untar.StdErr)"
+        Add-Invalid "tar extraction failed for the $($v.Name) commit $($v.Sha) (exit $($untar.ExitCode)): $($untar.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
     }
     Remove-Item -LiteralPath $tar -Force
 
     $testFile = Join-Path $dir ($testRel -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $testFile)) {
-        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel"
+    if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) {
+        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel as a regular file"
+        $v.Status = "NOT_RUN ($testRel missing)"
         continue
     }
     $hash = (Get-FileHash -LiteralPath $testFile -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($hash -ne $TestSha256.ToLowerInvariant()) {
         Add-Invalid "fixed test SHA-256 mismatch in $($v.Name) commit: got $hash, want $TestSha256"
+        $v.Status = 'NOT_RUN (fixed test SHA-256 mismatch)'
     }
 }
 
 # --- 3. One throwaway container per commit with an unwritable Go cache --------
-# Containers start only after the fixed test file matched its pinned SHA-256
-# in both commits. The empty ro-cache directory is mounted read-only over
+# Containers start only after both versions' preparation passed (git archive,
+# tar extraction and the pinned SHA-256 check); any preparation failure above
+# skips Docker entirely. The empty ro-cache directory is mounted read-only over
 # every Go cache location, so `go test` cannot write its build cache.
 
 if ($contradictions.Count -eq 0) {
@@ -209,13 +253,19 @@ if ($contradictions.Count -eq 0) {
         )
         $run = Invoke-Process -FileName 'docker' -Arguments $dockerArgs `
             -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
+        if ($run.StartFailed) {
+            Add-Invalid "docker could not be started for the $($v.Name) version: $($run.StdErr)"
+            $v.Status = 'NOT_RUN (docker could not be started)'
+            continue
+        }
         $v.ExitCode = $run.ExitCode
         $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
         $v.DockerStdErr = $run.StdErr
+        $v.Status = 'RUN'
     }
 }
 else {
-    Write-Output 'Skipping container runs: fixed test SHA-256 verification failed before Docker.'
+    Write-Output 'Skipping container runs: preparation failed before Docker (see INVALID reasons below).'
 }
 
 # --- 4. Judge the damaged-environment evidence --------------------------------
@@ -229,8 +279,19 @@ $cacheMarkers = @(
 foreach ($v in $versions) {
     $name = $v.Name
     if ($contradictions.Count -gt 0) {
-        $v.Damage = 'not run (SHA-256 contradiction before Docker)'
-        $v.Exit = 'n/a'
+        if ($v.Contains('ExitCode')) {
+            # The container actually ran (another version failed later);
+            # keep the real exit code, but no evidence is evaluated.
+            $v.Damage = 'container ran, but the evidence was not evaluated (see Reason lines)'
+        }
+        else {
+            # The version never reached a container: the concrete reason is
+            # in the Status line and the Reason lines; the exit column stays
+            # empty of any container exit code.
+            $v.Exit = 'n/a'
+            $v.Damage = 'not run before Docker (see Status and Reason lines)'
+        }
+        $v.RanTests = 'n/a'
         continue
     }
     $exit = $v['ExitCode']
@@ -308,6 +369,9 @@ $summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before
 $summary += "Image        : $Image"
 $summary += 'Damage       : empty directory mounted read-only over /tmp/gocache, /tmp/gomodcache and /tmp/gopath'
 foreach ($v in $versions) {
+    # Status records whether the version ran (RUN) or never reached a
+    # container (NOT_RUN plus the concrete preparation failure).
+    $summary += ("{0,-12} : {1}" -f "$($v.name)Status", $v['Status'])
     $summary += (("{0,-12} : exit={1}; ranTests={2}; {3}" -f "$($v.name)Exit", $v['Exit'], $v['RanTests'], $v['Damage']))
 }
 $summary += "Verdict      : $verdict"
@@ -315,7 +379,9 @@ foreach ($r in $reasons) {
     $summary += "Reason       : $r"
 }
 $summary += "RunDir       : $runDir"
-$summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
+if (@($versions | Where-Object { $_['Status'] -eq 'RUN' }).Count -gt 0) {
+    $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log"
+}
 $summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
 [System.IO.File]::WriteAllText((Join-Path $runDir 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))

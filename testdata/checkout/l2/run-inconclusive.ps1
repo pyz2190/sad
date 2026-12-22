@@ -49,6 +49,15 @@ commit exits 0, regressions pass by name), but the required target
 assertion evidence is absent from the judgment input, so the verdict must
 be INCONCLUSIVE (exit 2). It must never be PASS.
 
+Preparation failures are recorded, never thrown past the summary: if git or
+tar cannot be started, git archive or tar extraction fails, the fixed test
+file is missing, or the pinned SHA-256 does not match, that version is
+recorded as NOT_RUN in the summary with the concrete reason (including git
+or tar not being startable at all), the exit column stays empty (no
+container, no exit code) and no test log is written for it. Containers start
+only after both versions' preparation passed; the verdict is then INVALID
+(exit 1) and the judgment-input filtering is not performed.
+
 Exit code: 0 = PASS (never produced by this scenario), 1 = INVALID,
 2 = INCONCLUSIVE.
 
@@ -148,7 +157,20 @@ function Invoke-Process {
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.Arguments = (($Arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' ')
-    $p = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+    }
+    catch {
+        # The executable could not be started at all (git/tar/docker missing
+        # or not launchable). Report it like any other preparation failure so
+        # the summary is still written, instead of throwing past it.
+        return @{
+            ExitCode    = $null
+            StdOut      = ''
+            StdErr      = ('' + $_.Exception.Message).Trim()
+            StartFailed = $true
+        }
+    }
     $out = New-Object System.IO.MemoryStream
     $copyOut = $p.StandardOutput.BaseStream.CopyToAsync($out)
     $errText = $p.StandardError.ReadToEndAsync()
@@ -162,9 +184,10 @@ function Invoke-Process {
         [System.IO.File]::WriteAllText($StdErrFile, $stderr, (New-Object System.Text.UTF8Encoding($false)))
     }
     return @{
-        ExitCode = $p.ExitCode
-        StdOut   = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
-        StdErr   = $stderr
+        ExitCode    = $p.ExitCode
+        StdOut      = [System.Text.Encoding]::UTF8.GetString($out.ToArray())
+        StdErr      = $stderr
+        StartFailed = $false
     }
 }
 
@@ -190,27 +213,47 @@ $versions = @(
 )
 
 foreach ($v in $versions) {
+    # Every version starts as NOT_RUN; it only becomes RUN after its container
+    # actually executed. Preparation failures keep NOT_RUN and record the
+    # concrete reason in the INVALID verdict and the summary.
+    $v.Status = 'NOT_RUN'
     $dir = Join-Path $runDir $v.Name
     [void](New-Item -ItemType Directory -Path $dir -Force)
     $tar = Join-Path $dir 'commit.tar'
     $archive = Invoke-Process -FileName 'git' -Arguments @('-C', $SampleRepo, 'archive', '--format=tar', $v.Sha, '-o', $tar)
+    if ($archive.StartFailed) {
+        Add-Invalid "git could not be started for the $($v.Name) commit $($v.Sha): $($archive.StdErr)"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
+    }
     if ($archive.ExitCode -ne 0) {
-        throw "git archive failed for $($v.Sha): $($archive.StdErr)"
+        Add-Invalid "git archive failed for the $($v.Name) commit $($v.Sha) (exit $($archive.ExitCode)): $($archive.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (git archive failed)'
+        continue
     }
     $untar = Invoke-Process -FileName 'tar' -Arguments @('-xf', $tar, '-C', $dir)
+    if ($untar.StartFailed) {
+        Add-Invalid "tar could not be started for the $($v.Name) commit $($v.Sha): $($untar.StdErr)"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
+    }
     if ($untar.ExitCode -ne 0) {
-        throw "tar extraction failed for $($v.Sha): $($untar.StdErr)"
+        Add-Invalid "tar extraction failed for the $($v.Name) commit $($v.Sha) (exit $($untar.ExitCode)): $($untar.StdErr.Trim())"
+        $v.Status = 'NOT_RUN (tar extraction failed)'
+        continue
     }
     Remove-Item -LiteralPath $tar -Force
 
     $testFile = Join-Path $dir ($testRel -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $testFile)) {
-        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel"
+    if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) {
+        Add-Invalid "$($v.Name) commit $($v.Sha) does not contain $testRel as a regular file"
+        $v.Status = "NOT_RUN ($testRel missing)"
         continue
     }
     $hash = (Get-FileHash -LiteralPath $testFile -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($hash -ne $TestSha256.ToLowerInvariant()) {
         Add-Invalid "fixed test SHA-256 mismatch in $($v.Name) commit: got $hash, want $TestSha256"
+        $v.Status = 'NOT_RUN (fixed test SHA-256 mismatch)'
     }
 }
 
@@ -247,13 +290,19 @@ if ($contradictions.Count -eq 0) {
     )
     $run = Invoke-Process -FileName 'docker' -Arguments $args `
         -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
+    if ($run.StartFailed) {
+        Add-Invalid "docker could not be started for the $($v.Name) version: $($run.StdErr)"
+        $v.Status = 'NOT_RUN (docker could not be started)'
+        continue
+    }
         $v.ExitCode = $run.ExitCode
         $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
         $v.DockerStdErr = $run.StdErr
+        $v.Status = 'RUN'
     }
 }
 else {
-    Write-Output 'Skipping container runs: fixed test SHA-256 verification failed before Docker.'
+    Write-Output 'Skipping container runs: preparation failed before Docker (see INVALID reasons below).'
 }
 
 # --- 3b. Build the judgment input ----------------------------------------------
@@ -629,7 +678,10 @@ $summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before
 $summary += "Image        : $Image"
 $summary += 'Scenario     : fixed tests and their execution unchanged; the confirmed unique complete TestChargeRetriesLockContention failure block (one === RUN line, ending with its --- FAIL line) must contain exactly one line carrying both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; only then is that one line removed from the judgment input, all other judgment input kept; INCONCLUSIVE only when the removal is confirmed, both markers are then missing from the filtered block and no structural anomaly exists'
 foreach ($v in $versions) {
-    # Indexer access: ExitCode is absent when container runs were skipped.
+    # Status records whether the version ran (RUN) or never reached a
+    # container (NOT_RUN plus the concrete preparation failure). Indexer
+    # access: ExitCode is absent when container runs were skipped.
+    $summary += ("{0,-12} : {1}" -f "$($v.name)Status", $v['Status'])
     $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
 }
 $summary += "BadFailLine  : $badFailLine"
@@ -641,7 +693,9 @@ foreach ($r in $reasons) {
     $summary += "Reason       : $r"
 }
 $summary += "RunDir       : $runDir"
-$summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log (raw, unchanged)"
+if (@($versions | Where-Object { $_['Status'] -eq 'RUN' }).Count -gt 0) {
+    $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log (raw, unchanged)"
+}
 $summary += "FilteredLog  : $runDir\bad\test.judgment-filtered.log (judgment input; written only when the removal was confirmed)"
 $summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
