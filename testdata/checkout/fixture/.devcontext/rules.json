@@ -1,0 +1,126 @@
+{
+  "v": 1,
+  "rules": [
+    {
+      "id": "payment.retry",
+      "owner": "payments",
+      "project": "checkout",
+      "kind": "correction",
+      "risk": "medium",
+      "revision": 3,
+      "expires_at": "2030-01-01T00:00:00Z",
+      "include_all": [
+        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "stage", "op": "in", "values": ["fix_ci", "debug"]},
+        {"field": "ci.job", "op": "eq", "values": ["integration-test"]},
+        {"field": "error.code", "op": "eq", "values": ["flaky_db_lock"]},
+        {"field": "retry_safe", "op": "eq", "values": ["true"]}
+      ],
+      "include_any": [
+        {"field": "stack_tag", "op": "eq", "values": ["retry_transaction"]}
+      ],
+      "exclude_any": [
+        {"field": "ci.job", "op": "eq", "values": ["lint"]},
+        {"field": "db.engine", "op": "neq", "values": ["postgres"]},
+        {"field": "runtime.db_engine", "op": "neq", "values": ["postgres"]}
+      ],
+      "no_exclusions_confirmed": false,
+      "evidence": ["rules-evidence.md"],
+      "watch_paths": ["service/payment/charge.go", "go.mod"],
+      "suite": "payment_valid",
+      "hint": "The payment charge retried on flaky_db_lock is a PostgreSQL test artifact; retry only the transaction, not the whole job."
+    },
+    {
+      "id": "payment.lock_timeout",
+      "owner": "payments",
+      "project": "checkout",
+      "kind": "correction",
+      "risk": "low",
+      "revision": 1,
+      "expires_at": "2030-01-01T00:00:00Z",
+      "include_all": [
+        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "stage", "op": "in", "values": ["fix_ci", "debug"]},
+        {"field": "ci.job", "op": "eq", "values": ["unit-test"]},
+        {"field": "error.code", "op": "eq", "values": ["flaky_db_lock"]}
+      ],
+      "include_any": [
+        {"field": "stack_tag", "op": "eq", "values": ["retry_transaction"]}
+      ],
+      "exclude_any": [
+        {"field": "runtime.db_engine", "op": "neq", "values": ["sqlite"]}
+      ],
+      "no_exclusions_confirmed": false,
+      "evidence": ["rules-evidence.md"],
+      "watch_paths": ["service/payment/charge.go"],
+      "suite": "payment_valid",
+      "hint": "Only the sqlite-backed unit-test job hits this lock timeout; it does not apply to the integration-test job."
+    },
+    {
+      "id": "payment.schema_migration",
+      "owner": "payments",
+      "project": "checkout",
+      "kind": "correction",
+      "risk": "medium",
+      "revision": 2,
+      "expires_at": "2030-01-01T00:00:00Z",
+      "include_all": [
+        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "stage", "op": "eq", "values": ["fix_ci"]},
+        {"field": "error.code", "op": "eq", "values": ["migration_drift"]}
+      ],
+      "include_any": [],
+      "exclude_any": [
+        {"field": "runtime.db_engine", "op": "neq", "values": ["postgres"]}
+      ],
+      "no_exclusions_confirmed": false,
+      "evidence": ["rules-evidence.md"],
+      "watch_paths": ["service/payment/charge.go"],
+      "suite": "payment_valid",
+      "hint": "Schema drift in the payment migration is checked against the PostgreSQL schema only."
+    },
+    {
+      "id": "payment.currency_rounding",
+      "owner": "payments",
+      "project": "checkout",
+      "kind": "correction",
+      "risk": "low",
+      "revision": 1,
+      "expires_at": "2030-01-01T00:00:00Z",
+      "include_all": [
+        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "stage", "op": "in", "values": ["fix_ci", "debug"]},
+        {"field": "error.code", "op": "eq", "values": ["rounding_mismatch"]}
+      ],
+      "include_any": [],
+      "exclude_any": [],
+      "no_exclusions_confirmed": true,
+      "evidence": ["rules-evidence.md"],
+      "watch_paths": ["service/payment/charge.go"],
+      "suite": "payment_valid",
+      "hint": "Currency rounding mismatches come from the currency table; recheck the minor-unit conversion before changing the charge path."
+    },
+    {
+      "id": "payment.webhook_signature",
+      "owner": "payments",
+      "project": "checkout",
+      "kind": "correction",
+      "risk": "medium",
+      "revision": 1,
+      "expires_at": "2030-01-01T00:00:00Z",
+      "include_all": [
+        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "error.code", "op": "eq", "values": ["webhook_signature"]}
+      ],
+      "include_any": [],
+      "exclude_any": [
+        {"field": "runtime.db_engine", "op": "neq", "values": ["postgres"]}
+      ],
+      "no_exclusions_confirmed": false,
+      "evidence": ["rules-evidence.md"],
+      "watch_paths": ["service/payment/charge.go"],
+      "suite": "payment_valid",
+      "hint": "Webhook signature failures are verified against the rotated key in the PostgreSQL-backed service."
+    }
+  ]
+}
