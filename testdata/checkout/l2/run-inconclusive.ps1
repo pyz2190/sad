@@ -13,20 +13,29 @@ read-only /work mount) and the same container command
 changes.
 
 The only difference is the judgment input: before judging, the bad
-version's raw output is scanned for the TestChargeRetriesLockContention
-failure block, and inside that block for the single output line carrying
-BOTH `CHECKOUT_LOCK_CONTENTION` and `committed=0 attempts=1`. Only when
-exactly one such line exists is that one line removed, and nothing else.
-Every other line of the bad version's output stays in the judgment input,
-so a resulting INCONCLUSIVE can only be caused by the missing target
-assertion. Raw logs stay unchanged on disk and the filtered input is
-written to bad/test.judgment-filtered.log for transparency.
+version's raw output is scanned for the unique, complete
+TestChargeRetriesLockContention failure block — exactly one `=== RUN`
+line for the target test, and the block must end with its own
+`--- FAIL: TestChargeRetriesLockContention` line. Only inside that
+confirmed block is the single output line carrying BOTH
+`CHECKOUT_LOCK_CONTENTION` and `committed=0 attempts=1` looked for.
+Only when exactly one such line exists is that one line removed, and
+nothing else. Every other line of the bad version's output stays in the
+judgment input, so a resulting INCONCLUSIVE can only be caused by the
+missing target assertion. Raw logs stay unchanged on disk and the
+filtered input is written to bad/test.judgment-filtered.log for
+transparency.
 
-The absence claim is earned, not assumed: the verdict may only state that
-the target assertion evidence is absent when the unique line was located
-and removed and the judgment then found the markers missing. If the line
-cannot be uniquely located (zero or multiple candidates, or the target
-block itself is missing), nothing is removed, the run records that
+The absence claim is earned, not assumed: the verdict may only be
+INCONCLUSIVE when (a) the unique target assertion line was located in
+the confirmed failure block and removed, (b) the judgment then found
+BOTH markers missing from the filtered target block, and (c) every
+other structural check passed. Any structural anomaly (wrong run or
+pass counts, an incomplete or unlocatable target block, 'no tests to
+run', a failing non-target test, ...) is recorded honestly as INVALID
+(exit 1) and can never produce INCONCLUSIVE. If the line cannot be
+uniquely located (zero or multiple candidates, or the target block is
+missing or incomplete), nothing is removed, the run records that
 honestly as INVALID (exit 1), and it never claims that the negative
 verification succeeded.
 
@@ -81,8 +90,12 @@ $targetId = 'CHECKOUT_LOCK_CONTENTION'
 
 $contradictions = @()
 $missingEvidence = @()
+$anomalies = @()
 $badFailLine = ''
 $targetAssert = 'not verified'
+$targetEvidenceAbsent = $false
+$markersStillPresent = $false
+$markersPartial = $false
 
 function Add-Invalid {
     param([string]$Reason)
@@ -92,6 +105,13 @@ function Add-Invalid {
 function Add-Inconclusive {
     param([string]$Reason)
     $script:missingEvidence += $Reason
+}
+
+# Structural anomalies: the run did not look like the fixed tests executing
+# as expected. These are honest INVALID findings, never INCONCLUSIVE evidence.
+function Add-Anomaly {
+    param([string]$Reason)
+    $script:anomalies += $Reason
 }
 
 function ConvertTo-Arg {
@@ -234,16 +254,19 @@ else {
 
 # --- 3b. Build the judgment input ----------------------------------------------
 # The fixed tests and their execution are unchanged. The only change to the
-# judgment input: from the bad version's RAW output, locate the
-# TestChargeRetriesLockContention failure block, and inside that block the
-# single line that carries BOTH CHECKOUT_LOCK_CONTENTION and
-# committed=0 attempts=1. Only when exactly one such line exists is that one
-# line removed — and nothing else. Every other line of the bad version's
+# judgment input: from the bad version's RAW output, confirm the unique,
+# complete TestChargeRetriesLockContention failure block (exactly one
+# '=== RUN' line for the target test, block ending with its own
+# '--- FAIL: TestChargeRetriesLockContention' line), then locate inside that
+# confirmed block the single line that carries BOTH CHECKOUT_LOCK_CONTENTION
+# and committed=0 attempts=1. Only when exactly one such line exists is that
+# one line removed — and nothing else. Every other line of the bad version's
 # output (=== RUN, --- FAIL, pass counts, everything else) stays in the
-# judgment input. If the line cannot be uniquely located, nothing is removed
-# and the run records that honestly; the verdict must then not claim that the
-# target assertion evidence is absent. Raw logs stay unchanged on disk; the
-# filtered input is written next to them for transparency.
+# judgment input. If the block or the line cannot be confirmed uniquely and
+# completely, nothing is removed and the run records that honestly; the
+# verdict must then not claim that the target assertion evidence is absent.
+# Raw logs stay unchanged on disk; the filtered input is written next to them
+# for transparency.
 
 $removalConfirmed = $false
 $removedLine = ''
@@ -256,22 +279,32 @@ foreach ($v in $versions) {
             # only be caused by the missing target assertion. The fixed
             # version keeps its full output.
             $raw = @($v.Lines)
-            $runIdx = $null
+
+            # 1. The target failure block must be unique: exactly one
+            #    '=== RUN TestChargeRetriesLockContention' line in the raw log.
+            $runIdxs = @()
             for ($i = 0; $i -lt $raw.Count; $i++) {
                 if ($raw[$i] -match '^\s*=== RUN\s+TestChargeRetriesLockContention\s*$') {
-                    $runIdx = $i
-                    break
+                    $runIdxs += $i
                 }
             }
-            if ($null -eq $runIdx) {
-                Add-Invalid 'bad commit: the TestChargeRetriesLockContention output block was not found in the raw log; the target assertion line cannot be located'
-                $removalNote = 'failed: target test output block not found in the raw log'
+            if ($runIdxs.Count -ne 1) {
+                Add-Invalid ("bad commit: expected exactly one '=== RUN TestChargeRetriesLockContention' line in the raw log, found {0}; the target failure block is not unique and nothing was removed" -f $runIdxs.Count)
+                $removalNote = ('failed: {0} === RUN lines for the target test; the failure block is not unique and nothing was removed' -f $runIdxs.Count)
                 $v.JudgmentLines = $raw
                 continue
             }
+            $runIdx = $runIdxs[0]
+
+            # 2. The target failure block must be complete: it ends with its
+            #    own '--- FAIL: TestChargeRetriesLockContention' line. Without
+            #    that line the block is not the failing target test's output
+            #    and nothing may be removed.
+            $failIdx = $null
             $blockEnd = $raw.Count
             for ($i = $runIdx + 1; $i -lt $raw.Count; $i++) {
                 if ($raw[$i] -match '^\s*--- FAIL: TestChargeRetriesLockContention\s') {
+                    $failIdx = $i
                     $blockEnd = $i + 1
                     break
                 }
@@ -280,6 +313,15 @@ foreach ($v in $versions) {
                     break
                 }
             }
+            if ($null -eq $failIdx) {
+                Add-Invalid 'bad commit: the TestChargeRetriesLockContention output block does not end with its --- FAIL: TestChargeRetriesLockContention line; the target failure block is not complete and nothing was removed'
+                $removalNote = 'failed: the target failure block has no --- FAIL: TestChargeRetriesLockContention line; nothing removed'
+                $v.JudgmentLines = $raw
+                continue
+            }
+
+            # 3. Inside the confirmed block, exactly one line must carry BOTH
+            #    markers; that is the unique target assertion line.
             $candidates = @()
             for ($i = $runIdx; $i -lt $blockEnd; $i++) {
                 if ($raw[$i] -match [regex]::Escape($targetId) -and $raw[$i] -match 'committed=0 attempts=1') {
@@ -287,13 +329,13 @@ foreach ($v in $versions) {
                 }
             }
             if ($candidates.Count -eq 0) {
-                Add-Invalid 'bad commit: no line inside the TestChargeRetriesLockContention failure block carries both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; the judgment input cannot be prepared as specified'
-                $removalNote = 'failed: no line carrying both markers in the target failure block'
+                Add-Invalid 'bad commit: no line inside the confirmed TestChargeRetriesLockContention failure block carries both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; the judgment input cannot be prepared as specified'
+                $removalNote = 'failed: no line carrying both markers in the confirmed target failure block'
                 $v.JudgmentLines = $raw
                 continue
             }
             if ($candidates.Count -gt 1) {
-                Add-Invalid ("bad commit: {0} lines inside the TestChargeRetriesLockContention failure block carry both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; the target assertion line is not unique and nothing was removed" -f $candidates.Count)
+                Add-Invalid ("bad commit: {0} lines inside the confirmed TestChargeRetriesLockContention failure block carry both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; the target assertion line is not unique and nothing was removed" -f $candidates.Count)
                 $removalNote = ('failed: {0} candidate lines, not unique; nothing removed' -f $candidates.Count)
                 $v.JudgmentLines = $raw
                 continue
@@ -308,7 +350,7 @@ foreach ($v in $versions) {
             }
             $v.JudgmentLines = $kept
             $removalConfirmed = $true
-            $removalNote = ('removed exactly 1 line (line {0} of {1}) from the TestChargeRetriesLockContention failure block' -f ($idx + 1), $raw.Count)
+            $removalNote = ('removed exactly 1 line (line {0} of {1}) from the confirmed TestChargeRetriesLockContention failure block (=== RUN at line {2}, --- FAIL at line {3})' -f ($idx + 1), $raw.Count, ($runIdx + 1), ($failIdx + 1))
         }
         else {
             $v.JudgmentLines = $v.Lines
@@ -344,7 +386,7 @@ foreach ($v in $versions) {
 
     # Everything after this point is real go test output.
     if ($joined -match 'no tests to run') {
-        Add-Inconclusive "${name}: go test reported 'no tests to run'"
+        Add-Anomaly "${name}: go test reported 'no tests to run'"
     }
     if ($joined -match '\[build failed\]') {
         Add-Invalid "${name}: build failed inside the container (environment or source error)"
@@ -365,7 +407,7 @@ foreach ($v in $versions) {
         $f = @($lines | Where-Object { $_ -match ('^\s*--- FAIL: ' + $esc + '\s') })
         $results[$t] = @{ Ran = $ran.Count; Pass = $p.Count; Fail = $f.Count }
         if ($ran.Count -ne 1) {
-            Add-Inconclusive "${name}: expected exactly one '=== RUN $t', found $($ran.Count)"
+            Add-Anomaly "${name}: expected exactly one '=== RUN $t', found $($ran.Count)"
         }
         if ($p.Count -gt 1) {
             Add-Invalid "${name}: multiple '--- PASS: $t' lines"
@@ -426,10 +468,12 @@ foreach ($v in $versions) {
             }
         }
         if ($null -ne $runIdx) {
+            $blockComplete = $false
             $block = @($lines[$runIdx])
             for ($i = $runIdx + 1; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match '^\s*--- FAIL: TestChargeRetriesLockContention\s') {
                     $block += $lines[$i]
+                    $blockComplete = $true
                     break
                 }
                 if ($lines[$i] -match '^(=== RUN|--- PASS|--- FAIL|PASS|FAIL|ok)\b') {
@@ -440,24 +484,34 @@ foreach ($v in $versions) {
             $blockJoined = ($block -join "`n")
             $hasId = $blockJoined -match [regex]::Escape($targetId)
             $hasCounts = $blockJoined -match 'committed=0 attempts=1'
-            if (-not $hasId) {
-                Add-Inconclusive "bad commit: target identifier $targetId not found in the TestChargeRetriesLockContention output block"
+            if (-not $blockComplete) {
+                Add-Anomaly 'bad commit: the TestChargeRetriesLockContention output block in the judgment input does not end with its --- FAIL line'
             }
-            if (-not $hasCounts) {
-                Add-Inconclusive "bad commit: 'committed=0 attempts=1' not found in the TestChargeRetriesLockContention output block"
+            if (-not $hasId -and -not $hasCounts) {
+                # The expected absence finding: earned only because the unique
+                # target assertion line was confirmed and removed above; the
+                # verdict logic re-checks that before allowing INCONCLUSIVE.
+                $targetEvidenceAbsent = $true
+                Add-Inconclusive "bad commit: target identifier $targetId not found in the TestChargeRetriesLockContention output block of the judgment input"
+                Add-Inconclusive "bad commit: 'committed=0 attempts=1' not found in the TestChargeRetriesLockContention output block of the judgment input"
             }
-            if ($hasId -and $hasCounts) {
+            elseif ($hasId -and $hasCounts) {
+                $markersStillPresent = $true
                 $targetAssert = "$targetId and committed=0 attempts=1 are still present in the judgment input block"
+            }
+            else {
+                $markersPartial = $true
+                $targetAssert = "only one of $targetId / committed=0 attempts=1 remains in the judgment input block"
             }
             if ($allFail.Count -eq 1) {
                 $badFailLine = $allFail[0].Trim()
             }
         }
         else {
-            Add-Inconclusive "bad commit: could not locate the TestChargeRetriesLockContention output block"
+            Add-Anomaly "bad commit: could not locate the TestChargeRetriesLockContention output block"
         }
         if ($pass.Count -ne 5) {
-            Add-Inconclusive "bad commit: expected exactly 5 passing tests besides the target, found $($pass.Count)"
+            Add-Anomaly "bad commit: expected exactly 5 passing tests besides the target, found $($pass.Count)"
         }
     }
     else {
@@ -474,17 +528,18 @@ foreach ($v in $versions) {
             Add-Invalid "fixed commit: target identifier $targetId must not appear"
         }
         if ($pass.Count -ne 6) {
-            Add-Inconclusive "fixed commit: expected all 6 tests passing, found $($pass.Count)"
+            Add-Anomaly "fixed commit: expected all 6 tests passing, found $($pass.Count)"
         }
     }
 }
 
 # --- 5. Verdict ---------------------------------------------------------------
-# The absence claim is earned, never assumed: the verdict may only state that
-# the target assertion evidence is absent when the single target assertion line
-# was uniquely located and removed and the judgment then found the markers
-# missing (that shows up as missingEvidence from the block check above). Every
-# other outcome is recorded honestly and never claims the negative verification
+# The absence claim is earned, never assumed: INCONCLUSIVE requires ALL of
+# (a) the unique target assertion line was confirmed (unique complete failure
+# block) and removed, (b) the judgment then found BOTH markers missing from
+# the filtered target block, and (c) no structural anomaly anywhere. Any
+# contradiction or anomaly, missing removal, or target markers still present
+# is recorded honestly as INVALID and never claims the negative verification
 # succeeded.
 
 $verdict = $null
@@ -493,17 +548,28 @@ if ($contradictions.Count -gt 0) {
     $verdict = 'INVALID'
     $reasons = $contradictions
 }
-elseif ($missingEvidence.Count -gt 0) {
+elseif ($anomalies.Count -gt 0) {
+    $verdict = 'INVALID'
+    $reasons = $anomalies
+}
+elseif ($removalConfirmed -and $targetEvidenceAbsent -and -not $markersStillPresent -and -not $markersPartial) {
     $verdict = 'INCONCLUSIVE'
     $reasons = $missingEvidence
 }
-elseif (-not $removalConfirmed) {
-    $verdict = 'INVALID'
-    $reasons = @("the target assertion line could not be uniquely located and removed ($removalNote); no absence of evidence is claimed and the negative verification was not performed")
-}
 else {
     $verdict = 'INVALID'
-    $reasons = @('the judgment did not record the missing target assertion evidence; the negative verification did not produce INCONCLUSIVE')
+    if (-not $removalConfirmed) {
+        $reasons = @("the target assertion line could not be uniquely located and removed ($removalNote); no absence of evidence is claimed and the negative verification was not performed")
+    }
+    elseif ($markersStillPresent) {
+        $reasons = @("the target markers are still present in the filtered judgment input ($targetAssert); INCONCLUSIVE would not be earned and the negative verification was not performed")
+    }
+    elseif ($markersPartial) {
+        $reasons = @("only one of the two target markers is missing from the filtered judgment input ($targetAssert); the absence is incomplete and the negative verification was not performed")
+    }
+    else {
+        $reasons = @('the judgment did not record the missing target assertion evidence; the negative verification did not produce INCONCLUSIVE')
+    }
 }
 
 $exitCode = @{ PASS = 0; INVALID = 1; INCONCLUSIVE = 2 }[$verdict]
@@ -515,7 +581,7 @@ $summary += "BadCommit    : $BadSha"
 $summary += "FixedCommit  : $FixedSha"
 $summary += "TestSha256   : $TestSha256 (pinned; verified in both commits before containers start)"
 $summary += "Image        : $Image"
-$summary += 'Scenario     : fixed tests and their execution unchanged; the single bad version line carrying both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1 inside the TestChargeRetriesLockContention failure block was located and, only if unique, removed from the judgment input; all other judgment input kept'
+$summary += 'Scenario     : fixed tests and their execution unchanged; the confirmed unique complete TestChargeRetriesLockContention failure block (one === RUN line, ending with its --- FAIL line) must contain exactly one line carrying both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; only then is that one line removed from the judgment input, all other judgment input kept; INCONCLUSIVE only when the removal is confirmed, both markers are then missing from the filtered block and no structural anomaly exists'
 foreach ($v in $versions) {
     # Indexer access: ExitCode is absent when container runs were skipped.
     $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
