@@ -463,19 +463,35 @@ control 写出恰好 1 份过滤日志；三个异常变体均不写（实测确
 空 Git 仓库没有任何提交，两个固定提交都不存在。复跑方法（PowerShell）：
 
 ```powershell
-$empty = Join-Path $env:TEMP 'checkout-empty'
-Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
+# 1. 空 Git 仓库（只 init、不 commit：两个固定提交都不存在）。
+#    目录名用完整 GUID 命名，只创建一次；不创建、不递归删除任何固定 %TEMP% 路径。
+$tmp = [System.IO.Path]::GetTempPath()
+$empty = Join-Path $tmp ('checkout-l2-empty-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $empty -Force | Out-Null
-git -C $empty init   # 只 init、不 commit：固定提交缺失
-foreach ($s in 'run-repro', 'run-invalid-env', 'run-inconclusive') {
-  powershell -NoProfile -ExecutionPolicy Bypass -File "testdata/checkout/l2/$s.ps1" -SampleRepo $empty
-  # 期望退出码 1：Verdict INVALID；badStatus / fixedStatus 均为 NOT_RUN (git archive failed)
+git -C $empty init
+
+# 2. 三个脚本各用一个独立的 GUID 命名 RunRoot；脚本自身从不删除 RunRoot 内容，
+#    每次运行在 -RunRoot 下新建唯一 run-* 子目录，summary.txt 与日志同在该 run-* 目录。
+$roots = [ordered]@{
+  'run-repro'        = Join-Path $tmp ('checkout-l2-empty-run-' + [guid]::NewGuid().ToString('N'))
+  'run-invalid-env'  = Join-Path $tmp ('checkout-l2-empty-inv-' + [guid]::NewGuid().ToString('N'))
+  'run-inconclusive' = Join-Path $tmp ('checkout-l2-empty-inc-' + [guid]::NewGuid().ToString('N'))
 }
+foreach ($s in $roots.Keys) {
+  powershell -NoProfile -ExecutionPolicy Bypass -File "testdata/checkout/l2/$s.ps1" -SampleRepo $empty -RunRoot $roots[$s]
+  # 期望退出码 1：Verdict INVALID；badStatus / fixedStatus 均为 NOT_RUN (git archive failed)；
+  # summary.txt 在 $roots[$s]\run-*\summary.txt，run-* 目录内无 test.*.log（未启动 Docker）。
+}
+
+# 3. 清理（由人工执行；脚本自身从不删除 RunRoot 内容；只删除本轮创建的唯一目录，
+#    不递归删除任何固定 %TEMP% 路径）
+Remove-Item -LiteralPath (@($empty) + @($roots.Values)) -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
-注：上表是第 9 轮实际执行的命令（当时用固定 `%TEMP%\checkout-empty` 路径）。第 10 轮起
-复跑统一改用**唯一临时目录**（见上文「复跑命令（PowerShell）」），不再创建或递归删除
-固定的 `%TEMP%` 路径；空仓库目录同样按 GUID 命名、只创建一次。
+注：第 9 轮实测时用的是固定 `%TEMP%\checkout-empty` 路径（无 `-RunRoot`，见下文历史记录）。
+上面的代码块是**当前可直接执行**的复跑方法；第 10 轮起复跑统一改用**唯一临时目录**
+（与上文「复跑命令（PowerShell）」一致），不再创建或递归删除固定的 `%TEMP%` 路径；
+空仓库目录同样按完整 GUID 命名、只创建一次。
 
 三个脚本实测均退出 **1**、判定 `INVALID`（RunDir 依次为 `run-20261222T150803-6243f46b`、
 `run-20261222T150808-d379fb16`、`run-20261222T150813-aa0d6529`，RunRoot 分别为
@@ -574,6 +590,7 @@ control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均�
   `internal/evaluation/checkout_expectations_test.go` 已随全量 `go test -count=1 ./...`
   实跑；L2 三场景的验收由本目录三个 PowerShell 脚本在 Docker 中实跑承担）。
 - 后续轮次如需复核，可按上文"复跑命令（PowerShell）"重新执行三个场景；空仓库「未执行」
-  场景可按第 9 轮记录中的"空仓库「未执行」复跑方法"复跑。
+  场景可按上文"空仓库「未执行」复跑方法"中的可执行代码块复跑（完整 GUID 命名的空仓库
+  与三个独立 RunRoot，不再使用第 9 轮的固定 `%TEMP%\checkout-empty` 路径）。
 - `git` / `tar` 完全无法启动（进程启动失败）的分支本轮未单独实测；其 `NOT_RUN` 记录路径与
   空仓库、解包失败等准备失败共用同一段代码（第 1–3 轮已加入，第 9 轮复核了其余分支）。
