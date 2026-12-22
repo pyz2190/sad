@@ -594,3 +594,32 @@ control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均�
   与三个独立 RunRoot，不再使用第 9 轮的固定 `%TEMP%\checkout-empty` 路径）。
 - `git` / `tar` 完全无法启动（进程启动失败）的分支本轮未单独实测；其 `NOT_RUN` 记录路径与
   空仓库、解包失败等准备失败共用同一段代码（第 1–3 轮已加入，第 9 轮复核了其余分支）。
+
+## 第 11 轮修订记录（run-repro.ps1 启动判定只认探针 + cidfile）
+
+本轮只改 `run-repro.ps1` 的逐版启动判定，不改变固定提交、测试 SHA-256、镜像摘要、容器隔离参数、
+`go test -count=1 -v ./...` 与退出码语义：
+
+- `run-repro.ps1`：容器启动证据只取「首行探针 `DOCKER-START-PROBE-<随机 token>` + `--cidfile` 中的
+  64 位十六进制容器 ID」，两者同时有效即记该版 `RUN`，并保留容器真实退出码与 stderr；`=== RUN` 只作为
+  第 4 节的测试证据判定，不再作为启动条件。此前探针与 CID 均有效、但 Go 在首个测试前因缓存/构建错误
+  退出（无 `=== RUN`）时，摘要会误报 `NOT_RUN`、`exit=n/a`。
+
+### 本轮实测（Windows，PowerShell 5.1，docker 客户端 29.6.1；本机 Docker daemon 未运行）
+
+1. **启动后、首个测试前失败（TEMP 临时回放副本，仅把 docker 调用替换为预置输出）**：探针行 + 有效
+   cidfile + stderr `go: build error: failed to initialize build cache at /tmp/gocache: read-only file system`，
+   退出 1，无 `=== RUN`。实测退出 **1**，判定 `INVALID`；摘要 `badStatus: RUN`、`badExit: exit=1`、
+   `fixedStatus: RUN`、`fixedExit: exit=1`，`Reason` 保留该具体错误
+   （`docker reported an error for the bad version: go: build error: failed to initialize build cache at /tmp/gocache: read-only file system`）。
+2. **Docker 客户端可启动、daemon 不可达（`DOCKER_HOST=npipe:////./pipe/devcontext-missing-pipe`，真实
+   docker 客户端进程）**：`run-repro.ps1` 实测退出 **1**、`INVALID`；两版 `NOT_RUN (docker did not start a container)`、
+   退出列 `exit=n/a`，`Reason` 含实际连接错误（`failed to connect to the docker API at npipe:////./pipe/devcontext-missing-pipe ... The system cannot find the file specified.`），
+   并以 `docker client diagnostic (no container started)` 明确标注客户端退出码 1。
+3. **空仓库回归（`git init` 后不 commit，唯一临时目录）**：`run-repro.ps1` 退出 **1**、`INVALID`；两版
+   `NOT_RUN (git archive failed)`、`exit=n/a`，run-* 目录内 0 个 `test.*.log`，`Reason` 为 `git archive failed ... fatal: not a tree object`。
+4. `git diff --check` 退出 0。
+
+未执行项：本机 Docker daemon 未运行，三种 Docker 实跑场景（PASS / INVALID / INCONCLUSIVE）本轮未复跑；
+`run-invalid-env.ps1` 与 `run-inconclusive.ps1` 尚无探针/cidfile 启动证据（本轮未改），在 daemon 不可达时
+仍会把客户端退出码 1 记为 `RUN`，留待后续轮次按同一方式修复。

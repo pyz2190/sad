@@ -241,18 +241,19 @@ foreach ($v in $versions) {
 #     the probe prints nothing else (never /proc/1/cmdline) and the token is
 #     never stored in any file the container mounts, so a complete line equal
 #     to the token can only come from the started container's own shell.
-# Only when both pieces of evidence are present, and the test command produced
-# its own `=== RUN` output, is the version marked RUN with its real container
-# exit code. Otherwise it stays NOT_RUN, no container exit code is recorded,
-# and the INVALID reason carries the actual docker client error. The fixed test
-# command (`go test -count=1 -v ./...`) and the isolation arguments are
-# unchanged; the probe only runs `sh -c` around that command.
+# Only when both pieces of evidence are present is the version marked RUN with
+# its real container exit code. Otherwise it stays NOT_RUN, no container exit
+# code is recorded, and the INVALID reason carries the actual docker client
+# error. The fixed test command (`go test -count=1 -v ./...`) and the isolation
+# arguments are unchanged; the probe only runs `sh -c` around that command.
 #
 # Once a container did start, the docker client's stderr is no longer a start
 # diagnostic: any remaining stderr (e.g. a daemon-side error reported after the
 # container exited) is kept in DockerStdErr and judged INVALID in section 4.
-# A probe line must be the very first output line and the test output must
-# contain `=== RUN` or the probe alone is not treated as proof of a real run.
+# `=== RUN` output is test evidence only (judged in section 4), never a start
+# condition: a started container can exit 1 before the first test prints
+# anything, for example on a Go cache or build error, and is still RUN with its
+# real exit code and the concrete error in the verdict.
 
 $containerExitCodes = @{}
 $containerRun = $false
@@ -306,12 +307,12 @@ if ($contradictions.Count -eq 0) {
         $outLines = @(Get-Lines (Join-Path $dir 'test.out.log'))
         $errLines = @(Get-Lines (Join-Path $dir 'test.err.log'))
         $clientErr = $run.StdErr.Trim()
-        # Container-side start evidence. The probe marker must appear as the
-        # very first complete output line (printed by the started container's
-        # shell, never present in any mounted file), the cidfile must hold a
-        # container ID, and the remaining stdout must carry real `=== RUN`
-        # evidence from the test command (the probe alone does not prove that
-        # the test command produced its output).
+        # Container-side start evidence only: the probe marker as the very first
+        # complete output line (printed by the started container's shell, never
+        # present in any mounted file) and a cidfile holding a container ID.
+        # `=== RUN` is test evidence judged in section 4, not a start condition:
+        # a container can start and exit 1 before the first test prints anything
+        # (e.g. a Go cache or build error).
         $probeIdx = -1
         if ($outLines.Count -gt 0 -and $outLines[0].TrimEnd() -eq $probeLine) {
             $probeIdx = 0
@@ -330,13 +331,14 @@ if ($contradictions.Count -eq 0) {
         }
         $testLines += $errLines
         $runSeen = (@($testLines | Where-Object { $_ -match '^\s*=== RUN\s' }).Count -gt 0)
-        if ($probeSeen -and $cidValid -and $runSeen) {
-            # The container was started and the test command produced its own
-            # `=== RUN` output. The container's exit code and output are its own
-            # result. Only the single probe line is dropped from the judgment
-            # input; the raw logs stay as written. The docker client's stderr is
-            # kept in DockerStdErr: after a real start any stderr is a
-            # daemon/client error reported around the run and is judged INVALID.
+        if ($probeSeen -and $cidValid) {
+            # The container was started. The container's exit code and output
+            # are its own result; `=== RUN` presence is left to the test
+            # evidence judgment in section 4. Only the single probe line is
+            # dropped from the judgment input; the raw logs stay as written.
+            # The docker client's stderr is kept in DockerStdErr: after a real
+            # start any stderr is a daemon/client error reported around the run
+            # and is judged INVALID.
             $v.ExitCode = $run.ExitCode
             $v.Lines = $testLines
             $v.DockerStdErr = $run.StdErr
@@ -346,13 +348,11 @@ if ($contradictions.Count -eq 0) {
         }
         else {
             # Docker client started but no container-side start evidence: the
-            # container never ran (or the test command never produced output).
-            # No container exit code is recorded; the actual connection/client
-            # error is the INVALID reason.
+            # container never ran. No container exit code is recorded; the
+            # actual connection/client error is the INVALID reason.
             $evidence = @()
             if ($probeSeen) { $evidence += 'container start probe line seen' } else { $evidence += 'container start probe line missing' }
             if ($cidValid) { $evidence += "cidfile $cid" } else { $evidence += 'cidfile missing or invalid' }
-            if ($runSeen) { $evidence += 'test === RUN output seen' } else { $evidence += 'no test === RUN output' }
             $detail = if ($clientErr.Length -gt 0) { $clientErr } else { '(docker client wrote no diagnostic to stderr)' }
             Add-Invalid ("docker did not start a container for the {0} version (Docker client exit {1}, {2}): {3}" -f $v.Name, $run.ExitCode, ($evidence -join ', '), $detail)
             $v.Status = 'NOT_RUN (docker did not start a container)'
