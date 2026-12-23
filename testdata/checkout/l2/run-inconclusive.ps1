@@ -53,10 +53,37 @@ Preparation failures are recorded, never thrown past the summary: if git or
 tar cannot be started, git archive or tar extraction fails, the fixed test
 file is missing, or the pinned SHA-256 does not match, that version is
 recorded as NOT_RUN in the summary with the concrete reason (including git
-or tar not being startable at all), the exit column stays empty (no
-container, no exit code) and no test log is written for it. Containers start
-only after both versions' preparation passed; the verdict is then INVALID
-(exit 1) and the judgment-input filtering is not performed.
+or tar not being startable at all), the container exit column is `n/a` (no
+container, no exit code) and no test log is written for it.
+
+"RUN" is earned per version, never inferred from the docker client exit code
+or from missing `=== RUN` output: a docker client that starts but cannot
+reach the daemon (e.g. DOCKER_HOST pointing at a missing local named pipe)
+also exits 1 without starting any container, and a started container can
+exit 1 before the first test prints anything. For each version the script
+therefore records container-side start evidence:
+  - a per-version --cidfile written by the docker client only once the
+    container exists, and
+  - a first stdout line `DOCKER-START-PROBE-<random token>` that only the
+    started container's `sh -c` can print; the token is unique per version,
+    the probe prints nothing else and the token is never stored in any file
+    the container mounts, so a complete line equal to the token can only
+    come from the started container's own shell.
+Only when both pieces of evidence are present is the version marked RUN with
+its real container exit code. Otherwise it stays NOT_RUN, the container exit
+column is `n/a`, and the INVALID reason carries the actual docker connection
+error; the docker client exit code is reported only as client diagnostic.
+The fixed test command (`go test -count=1 -v ./...`) and the isolation
+arguments are unchanged; the probe only runs `sh -c` around that command.
+Each version is judged independently: if one version's container ran and the
+other version's did not start, the started version keeps RUN and its real
+exit code in the exit column while the other stays NOT_RUN with `n/a`.
+
+Containers start only after both versions' preparation passed. If either
+version's container did not start, the verdict is INVALID (exit 1) with the
+docker connection error as the reason; the judgment-input filtering is then
+not performed and no filtered log is written. The verdict is INVALID (exit 1)
+whenever the fixed tests did not run as expected.
 
 Exit code: 0 = PASS (never produced by this scenario), 1 = INVALID,
 2 = INCONCLUSIVE.
@@ -261,44 +288,101 @@ foreach ($v in $versions) {
 # --- 3. One throwaway container per commit -----------------------------------
 # Containers start only after the fixed test file matched its pinned SHA-256
 # in both commits (any contradiction recorded above skips Docker entirely).
+#
+# "RUN" is earned per version from container-side start evidence only (see
+# the header): a first stdout line equal to this version's unique probe
+# marker, printed by the started container's own shell, plus a --cidfile
+# holding a 64-character hex container ID. `=== RUN` is test evidence judged
+# in section 4, never a start condition. The docker client's stderr is kept
+# as DockerClientErr: before a start it is the connection diagnostic, after a
+# real start any stderr is a daemon/client error judged INVALID in section 4.
+# Only the single probe line is dropped from the test output; the raw logs
+# stay as written.
 
 if ($contradictions.Count -eq 0) {
     foreach ($v in $versions) {
         $dir = Join-Path $runDir $v.Name
-    $mount = $dir -replace '\\', '/'
-    $args = @(
-        'run', '--rm',
-        '--pull=never',
-        '--network', 'none',
-        '--platform', 'linux/amd64',
-        '--user', '1000:1000',
-        # NOTE: no --read-only / --tmpfs here: Docker Desktop mounts tmpfs
-        # noexec, which breaks fork/exec of the compiled test binary. The
-        # container is throwaway (--rm), non-root and network-less, so the
-        # writable rootfs carries no state out of the run.
-        '-v', "$mount`:/work:ro",
-        '-w', '/work',
-        '-e', 'HOME=/tmp',
-        '-e', 'GOCACHE=/tmp/gocache',
-        '-e', 'GOMODCACHE=/tmp/gomodcache',
-        '-e', 'GOPATH=/tmp/gopath',
-        '-e', 'GOTOOLCHAIN=local',
-        '-e', 'GOPROXY=off',
-        '-e', 'GOWORK=off',
-        $Image,
-        'go', 'test', '-count=1', '-v', './...'
-    )
-    $run = Invoke-Process -FileName 'docker' -Arguments $args `
-        -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
-    if ($run.StartFailed) {
-        Add-Invalid "docker could not be started for the $($v.Name) version: $($run.StdErr)"
-        $v.Status = 'NOT_RUN (docker could not be started)'
-        continue
-    }
-        $v.ExitCode = $run.ExitCode
-        $v.Lines = @((Get-Lines (Join-Path $dir 'test.out.log')) + (Get-Lines (Join-Path $dir 'test.err.log')))
-        $v.DockerStdErr = $run.StdErr
-        $v.Status = 'RUN'
+        $mount = $dir -replace '\\', '/'
+        $token = [guid]::NewGuid().ToString('N')
+        $probeLine = "DOCKER-START-PROBE-$token"
+        # The probe prints only this version's unique marker ($0) on its own
+        # line; `exec "$@"` then replaces the shell with the unchanged
+        # `go test -count=1 -v ./...`.
+        $probeScript = 'echo "$0"' + "`n" + 'exec "$@"'
+        $cidFile = Join-Path $dir 'container.cid'
+        $args = @(
+            'run', '--rm',
+            '--pull=never',
+            '--network', 'none',
+            '--platform', 'linux/amd64',
+            '--user', '1000:1000',
+            '--cidfile', $cidFile,
+            # NOTE: no --read-only / --tmpfs here: Docker Desktop mounts tmpfs
+            # noexec, which breaks fork/exec of the compiled test binary. The
+            # container is throwaway (--rm), non-root and network-less, so the
+            # writable rootfs carries no state out of the run.
+            '-v', "$mount`:/work:ro",
+            '-w', '/work',
+            '-e', 'HOME=/tmp',
+            '-e', 'GOCACHE=/tmp/gocache',
+            '-e', 'GOMODCACHE=/tmp/gomodcache',
+            '-e', 'GOPATH=/tmp/gopath',
+            '-e', 'GOTOOLCHAIN=local',
+            '-e', 'GOPROXY=off',
+            '-e', 'GOWORK=off',
+            $Image,
+            'sh', '-c', $probeScript, $probeLine,
+            'go', 'test', '-count=1', '-v', './...'
+        )
+        $run = Invoke-Process -FileName 'docker' -Arguments $args `
+            -StdOutFile (Join-Path $dir 'test.out.log') -StdErrFile (Join-Path $dir 'test.err.log')
+        if ($run.StartFailed) {
+            Add-Invalid "docker could not be started for the $($v.Name) version: $($run.StdErr)"
+            $v.Status = 'NOT_RUN (docker could not be started)'
+            continue
+        }
+        $outLines = @(Get-Lines (Join-Path $dir 'test.out.log'))
+        $errLines = @(Get-Lines (Join-Path $dir 'test.err.log'))
+        $clientErr = $run.StdErr.Trim()
+        $probeIdx = -1
+        if ($outLines.Count -gt 0 -and $outLines[0].TrimEnd() -eq $probeLine) {
+            $probeIdx = 0
+        }
+        $probeSeen = ($probeIdx -ge 0)
+        $cid = ''
+        if (Test-Path -LiteralPath $cidFile -PathType Leaf) {
+            $cid = ((Get-Content -LiteralPath $cidFile -Raw -Encoding UTF8) -replace '\s', '')
+        }
+        $cidValid = ($cid -match '^[0-9a-f]{64}$')
+        if ($probeSeen -and $cidValid) {
+            # The container was started. Its exit code and output are the
+            # container's own result; `=== RUN` presence is left to the test
+            # evidence judgment in section 4.
+            $lines = @()
+            for ($i = 0; $i -lt $outLines.Count; $i++) {
+                if ($i -ne $probeIdx) {
+                    $lines += $outLines[$i]
+                }
+            }
+            $lines += $errLines
+            $v.ExitCode = $run.ExitCode
+            $v.Lines = $lines
+            $v.DockerStdErr = $run.StdErr
+            $v.Status = 'RUN'
+        }
+        else {
+            # Docker client started but no container-side start evidence: the
+            # container never ran. No container exit code is recorded; the
+            # actual connection/client error is the INVALID reason.
+            $evidence = @()
+            if ($probeSeen) { $evidence += 'container start probe line seen' } else { $evidence += 'container start probe line missing' }
+            if ($cidValid) { $evidence += "cidfile $cid" } else { $evidence += 'cidfile missing or invalid' }
+            $detail = if ($clientErr.Length -gt 0) { $clientErr } else { '(docker client wrote no diagnostic to stderr)' }
+            Add-Invalid (("docker did not start a container for the {0} version ({1}; docker client diagnostic, no container started: docker client exit {2}): {3}") -f $v.Name, ($evidence -join ', '), $run.ExitCode, $detail)
+            $v.Status = 'NOT_RUN (docker did not start a container)'
+            $v.DockerClientExit = $run.ExitCode
+            $v.DockerClientErr = $clientErr
+        }
     }
 }
 else {
@@ -326,8 +410,14 @@ else {
 $removalConfirmed = $false
 $removedLine = ''
 $removalNote = 'not performed'
+# Filtering is skipped (and no filtered log is written) when a version did
+# not start a container: there is no test output to filter and the verdict
+# is already INVALID with the docker connection error.
+if ($contradictions.Count -gt 0) {
+    $removalNote = 'not performed: a version did not start a container or its preparation failed (see Reason lines)'
+}
 foreach ($v in $versions) {
-    if ($null -ne $v['Lines']) {
+    if ($contradictions.Count -eq 0 -and $null -ne $v['Lines']) {
         if ($v.Name -eq 'bad') {
             # Only the bad version's judgment input drops its target assertion
             # line; everything else is kept, so a resulting INCONCLUSIVE can
@@ -453,7 +543,7 @@ foreach ($v in $versions) {
     }
 }
 
-if ($removalConfirmed) {
+if ($removalConfirmed -and $contradictions.Count -eq 0) {
     $targetAssert = "unique target assertion line removed from the judgment input: $removedLine"
     $filteredPath = Join-Path (Join-Path $runDir 'bad') 'test.judgment-filtered.log'
     [System.IO.File]::WriteAllLines($filteredPath, $versions[0].JudgmentLines, (New-Object System.Text.UTF8Encoding($false)))
@@ -474,7 +564,7 @@ foreach ($v in $versions) {
         Add-Invalid "docker did not run for the $name version"
         continue
     }
-    if ($v.DockerStdErr -and $v.DockerStdErr.Trim().Length -gt 0) {
+    if ($null -ne $v['DockerStdErr'] -and $v['DockerStdErr'].Trim().Length -gt 0) {
         Add-Invalid "docker reported an error for the ${name} version: $($v.DockerStdErr.Trim())"
         continue
     }
@@ -679,10 +769,17 @@ $summary += "Image        : $Image"
 $summary += 'Scenario     : fixed tests and their execution unchanged; the confirmed unique complete TestChargeRetriesLockContention failure block (one === RUN line, ending with its --- FAIL line) must contain exactly one line carrying both CHECKOUT_LOCK_CONTENTION and committed=0 attempts=1; only then is that one line removed from the judgment input, all other judgment input kept; INCONCLUSIVE only when the removal is confirmed, both markers are then missing from the filtered block and no structural anomaly exists'
 foreach ($v in $versions) {
     # Status records whether the version ran (RUN) or never reached a
-    # container (NOT_RUN plus the concrete preparation failure). Indexer
-    # access: ExitCode is absent when container runs were skipped.
+    # running container (NOT_RUN plus the concrete preparation failure or
+    # docker start failure). The container exit column is `n/a` for a
+    # version without a started container: a docker client exit code is
+    # never a container exit code.
     $summary += ("{0,-12} : {1}" -f "$($v.name)Status", $v['Status'])
-    $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
+    if ($v.Contains('ExitCode')) {
+        $summary += ("{0,-12} : exit={1}" -f "$($v.name)Exit", $v['ExitCode'])
+    }
+    else {
+        $summary += ("{0,-12} : exit=n/a" -f "$($v.name)Exit")
+    }
 }
 $summary += "BadFailLine  : $badFailLine"
 $summary += "TargetAssert : $targetAssert"
@@ -697,6 +794,14 @@ if (@($versions | Where-Object { $_['Status'] -eq 'RUN' }).Count -gt 0) {
     $summary += "Logs         : $runDir\bad\test.*.log, $runDir\fixed\test.*.log (raw, unchanged)"
 }
 $summary += "FilteredLog  : $runDir\bad\test.judgment-filtered.log (judgment input; written only when the removal was confirmed)"
+foreach ($v in $versions) {
+    if ($v.Contains('DockerClientErr')) {
+        # The docker client started but no container started: its exit code
+        # and stderr are client diagnostics only, never a container result.
+        $diag = if ($v.DockerClientErr.Length -gt 0) { $v.DockerClientErr } else { '(docker client wrote no diagnostic to stderr)' }
+        $summary += ("{0,-20} : exit={1}; {2}" -f "$($v.name)DockerClient", $v.DockerClientExit, $diag)
+    }
+}
 $summary += "Summary      : $runDir\summary.txt"
 $text = $summary -join [Environment]::NewLine
 [System.IO.File]::WriteAllText((Join-Path $runDir 'summary.txt'), $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))

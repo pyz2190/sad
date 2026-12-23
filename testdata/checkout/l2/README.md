@@ -623,3 +623,54 @@ control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均�
 未执行项：本机 Docker daemon 未运行，三种 Docker 实跑场景（PASS / INVALID / INCONCLUSIVE）本轮未复跑；
 `run-invalid-env.ps1` 与 `run-inconclusive.ps1` 尚无探针/cidfile 启动证据（本轮未改），在 daemon 不可达时
 仍会把客户端退出码 1 记为 `RUN`，留待后续轮次按同一方式修复。
+
+## 第 12 轮修订记录（run-invalid-env.ps1 / run-inconclusive.ps1 逐版启动判定）
+
+本轮只改 `run-invalid-env.ps1` 与 `run-inconclusive.ps1`（`run-repro.ps1` 第 11 轮已改，本轮未动），
+沿用第 11 轮 `run-repro.ps1` 的逐版启动证据，不改变固定提交、固定测试 SHA-256、镜像摘要、容器隔离参数、
+`go test -count=1 -v ./...` 与脚本退出码语义（0=PASS、1=INVALID、2=INCONCLUSIVE）：
+
+- 两个脚本都加了 `--cidfile` 和首行探针 `DOCKER-START-PROBE-<随机 token>`（`sh -c 'echo "$0"; exec "$@"'`
+  再执行原样的 `go test -count=1 -v ./...`，探针行在判定输入中剔除，原始日志不改）。
+- 只有「探针行 + 有效 64 位十六进制 CID」同时成立，该版才记 `RUN` 并保留容器真实退出码；否则记
+  `NOT_RUN (docker did not start a container)`，容器退出列写 `exit=n/a`，`Reason` 写入实际 Docker 连接错误，
+  客户端退出码只以 `docker client diagnostic, no container started` / `badDockerClient` / `fixedDockerClient`
+  行标注。逐版独立判定：一版已启动、另一版启动失败时，已启动版保留 `RUN` 与真实退出码。
+- `run-inconclusive.ps1`：任一版未启动（或准备失败）时跳过判定输入过滤，不写
+  `bad/test.judgment-filtered.log`，`Removal` 记为 `not performed: ...`，`Reason` 直接反映 Docker 连接故障；
+  不再以「缺少目标测试块」作为主要理由。
+- `run-invalid-env.ps1`：逐版评估。两版都启动且容器退出 1、无 `=== RUN` 且含 `failed to initialize build cache`
+  时仍为 `RUN`/`RUN`、`exit=1`/`exit=1`、`INVALID`。
+
+### 本轮实测（Windows，PowerShell 5.1，docker 客户端 29.6.1；本机 Docker daemon 未运行）
+
+样例由 `testdata/checkout/generate.ps1` 从空目录新生成（退出码 0，坏版/修复版提交与测试 SHA-256 同固定值）。
+下表中「Docker 实跑」指真实 docker 客户端进程启动真实容器；本机 daemon 未运行，本轮**没有** Docker 实跑。
+
+1. **无服务（Docker 实跑客户端进程，daemon 不可达；`DOCKER_HOST=npipe:////./pipe/devcontext-missing-pipe-r12`）**：
+   三个脚本均退出 **1**、`INVALID`，生成摘要；两版 `NOT_RUN (docker did not start a container)`、`exit=n/a`，
+   `Reason` 含实际连接错误（`failed to connect to the docker API at npipe:////./pipe/devcontext-missing-pipe-r12 ... The system cannot find the file specified.`）；
+   客户端退出码 1 仅出现在 `docker client diagnostic` / `*DockerClient` 行；`run-inconclusive.ps1` 未写过滤日志、
+   `Removal: not performed`，run-* 目录内无 `*.cid`、无 `test.judgment-filtered.log`。
+2. **混合启动（启动故障注入：PATH 前置一个 C# 包装 `docker.exe`，坏版不建容器且无探针/CID，修复版转交真实
+   docker 客户端——真实 daemon 不可达）**：`run-invalid-env.ps1` 与 `run-inconclusive.ps1` 均退出 **1**、`INVALID`；
+   坏版 `NOT_RUN`、`exit=n/a`；修复版 `NOT_RUN`（真实客户端无 daemon）、`exit=n/a`、`Reason` 为真实客户端的
+   连接错误。另用包装让坏版写出探针 + 有效 cidfile + `go: failed to initialize build cache ... read-only file system`
+   并以 1 退出（模拟已运行），修复版仍转交真实客户端失败：两脚本均 `badStatus: RUN`、`badExit: exit=1`、
+   `fixedStatus: NOT_RUN`、`fixedExit: exit=n/a`、`INVALID`，`run-inconclusive.ps1` 不写过滤日志。
+3. **只读缓存场景（日志回放，非 Docker 实跑）**：把复核证据 `docker-inconclusive` 的坏版/修复版原始输出
+   （`=== RUN` 起）经包装 `docker.exe` 加探针行回放给 `run-invalid-env.ps1`（坏版 1、修复版 0）；另回放
+   `go: failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system`、两版退出 1：
+   均 `badStatus/fixedStatus: RUN`、`exit=1`/`exit=1`、`INVALID`、退出 **1**，`Reason` 保留具体缓存错误。
+4. **空仓库回归（`git init` 后不 commit）**：三个脚本均退出 **1**、`INVALID`；两版 `NOT_RUN (git archive failed)`、
+   `exit=n/a`，`Reason` 为 `git archive failed ... fatal: not a tree object`；run-* 目录内 0 个 `test.*.log` / `*.cid`。
+5. **证据不足（日志回放，非 Docker 实跑）**：把复核证据 `docker-inconclusive` 的原始输出经包装 `docker.exe`
+   加探针行 + 有效 cidfile 回放给 `run-inconclusive.ps1`（坏版 1、修复版 0）：退出 **2**、`INCONCLUSIVE`，
+   `badStatus/fixedStatus: RUN`、`exit=1`/`exit=0`，`Removal: removed exactly 1 line (line 3 of 27)`，
+   过滤后判定输入与复核证据的 `test.judgment-filtered.log` 26 行逐行一致（仅移除目标断言一行）。
+6. **正常复现（日志回放，非 Docker 实跑）**：回放复核证据 `docker-repro` 的原始输出给 `run-repro.ps1`：
+   退出 **0**、`PASS`，`RUN`/`RUN`、`exit=1`/`exit=0`。
+7. `git diff --check` 退出 0。
+
+未执行项：本机 Docker daemon 未运行，三种 Docker 场景（PASS / INVALID / INCONCLUSIVE）及只读缓存
+`RUN`/`RUN`、`exit=1`/`exit=1` 均为日志回放或故障注入结果，**不是**真实容器实跑；待有可用 daemon 时复跑。
