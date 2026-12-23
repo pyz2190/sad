@@ -674,3 +674,41 @@ control 写出恰好 1 份 `test.judgment-filtered.log`；三个异常变体均�
 
 未执行项：本机 Docker daemon 未运行，三种 Docker 场景（PASS / INVALID / INCONCLUSIVE）及只读缓存
 `RUN`/`RUN`、`exit=1`/`exit=1` 均为日志回放或故障注入结果，**不是**真实容器实跑；待有可用 daemon 时复跑。
+
+## 第 13 轮复跑（本地 Linux Docker daemon 实跑三场景；本轮未改脚本）
+
+环境：Windows 宿主机，PowerShell 5.1，docker 客户端 29.6.1 连接本地 Linux Docker daemon 29.6.1；
+固定镜像 `docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052`
+已缓存。样例由 `testdata/checkout/generate.ps1` 在空的临时目录（仓库外）新生成：坏版
+`9390f8f48b59d9f79f5d6cbb950dc50084ceb614`、修复版 `d26821896b401d8ad912059d9e6d8715464bcdd3`、
+测试 SHA-256 `14745e05219f32697afd58f4c23e4f001a366b3f45fde745a0d8a2ffb8966e6b`。三个脚本各自使用
+独立 RunRoot，均为真实 docker 客户端进程启动真实容器（本轮未使用包装 `docker.exe` 或日志回放）。
+
+1. **正常复现（Docker 实跑，`run-repro.ps1`）**：退出 **0**、`PASS`；`badStatus: RUN`、`badExit: exit=1`，
+   `fixedStatus: RUN`、`fixedExit: exit=0`；`BadFailLine` 为 `TestChargeRetriesLockContention`，
+   `TargetAssert` 确认 `CHECKOUT_LOCK_CONTENTION` 与 `committed=0 attempts=1`。两版目录均有 `container.cid`
+   与 `test.out.log`（首行为探针，`test.err.log` 为空）。
+2. **只读缓存（Docker 实跑，`run-invalid-env.ps1`）**：退出 **1**、`INVALID`；`badStatus: RUN`、
+   `badExit: exit=1; ranTests=n/a (error before any test output); container error: failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system`，
+   `fixedStatus: RUN`、`fixedExit` 同上；两条 `Reason` 分别为 `bad: container reported an error: ...` 与
+   `fixed: container reported an error: ...`，均保留该具体缓存错误。两版 `test.out.log` 只有探针行，
+   `test.err.log` 为 `failed to initialize build cache at /tmp/gocache: mkdir /tmp/gocache/00: read-only file system`。
+3. **证据不足（Docker 实跑，`run-inconclusive.ps1`）**：退出 **2**、`INCONCLUSIVE`；`badStatus: RUN`、
+   `badExit: exit=1`，`fixedStatus: RUN`、`fixedExit: exit=0`；`Removal: removed exactly 1 line (line 3 of 27) from the confirmed TestChargeRetriesLockContention failure block (=== RUN at line 2, --- FAIL at line 4)`；
+   原始 `bad/test.out.log` 28 行（探针 + 27 行测试输出）仍含 1 行目标断言，`bad/test.judgment-filtered.log`
+   26 行（探针与目标断言行均已不在判定输入中）。与第 12 轮复核证据 `docker-inconclusive` 的
+   `test.judgment-filtered.log` 逐行比较，仅 Go 包耗时一行不同（`0.005s` 对 `0.006s`），其余 25 行一致。
+4. **无服务（启动故障注入：真实 docker 客户端进程，`DOCKER_HOST=npipe:////./pipe/devcontext-missing-pipe-r13`）**：
+   三个脚本均退出 **1**、`INVALID` 并生成摘要；两版 `NOT_RUN (docker did not start a container)`、`exit=n/a`，
+   `Reason` 含 `failed to connect to the docker API at npipe:////./pipe/devcontext-missing-pipe-r13 ... The system cannot find the file specified.`；
+   客户端退出码 1 只出现在 `*DockerClient` / `docker client diagnostic (no container started)` 行；run-* 目录内无 `*.cid`；
+   `run-inconclusive.ps1` 的 `Removal` 为 `not performed: ...`，未写 `test.judgment-filtered.log`。
+5. **空仓库回归（`git init` 后不 commit）**：三个脚本均退出 **1**、`INVALID` 并生成摘要；两版
+   `NOT_RUN (git archive failed)`、`exit=n/a`，`Reason` 为 `git archive failed ... fatal: not a tree object`；
+   run-* 目录内 0 个 `test.*.log`、0 个 `*.cid`。
+
+分类：上表第 1–3 项为**真实容器实跑（Docker 实跑）**；第 4 项为**启动故障注入**（真实 docker 客户端
+指向不存在的命名管道，未启动容器）；第 5 项为准备失败回归，不涉及 Docker。第 11、12 轮中的
+日志回放与包装 `docker.exe` 故障注入结果仅作历史记录保留，本轮结论以第 1–3 项实跑为准。
+混合启动（一版已运行、另一版启动失败）的脚本分支本轮未在 daemon 可用时重新注入；其行为仍以第 12 轮
+故障注入结果为准。
