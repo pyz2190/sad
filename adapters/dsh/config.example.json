@@ -1,0 +1,17 @@
+{
+  "cli": "/opt/devcontext/bin/devcontext",
+  "root": "/work/checkout",
+  "home": "/var/local/devcontext",
+  "repo": "checkout",
+  "stage": "fix_ci",
+  "operation": "charge",
+  "test": "lock",
+  "attempt": 2,
+  "failureRef": "ci-run7-job3-a2",
+  "signature": "CHECKOUT_LOCK_CONTENTION",
+  "mode": "suggest",
+  "watchPaths": [
+    "service/payment/charge.go",
+    "go.mod"
+  ]
+}
