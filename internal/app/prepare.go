@@ -3,13 +3,22 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"regexp"
+	"strconv"
+	"time"
 	"unicode/utf8"
 
+	"github.com/pyz2190/sad/internal/builder"
 	"github.com/pyz2190/sad/internal/domain"
+	"github.com/pyz2190/sad/internal/gate"
+	"github.com/pyz2190/sad/internal/policy"
+	"github.com/pyz2190/sad/internal/store"
 )
 
 const (
@@ -77,11 +86,202 @@ func DecodeRequest(r io.Reader) (domain.PrepareRequest, error) {
 	return req, nil
 }
 
-// Prepare is the safe no-ruleset path. Until trusted loading and policy are
-// wired, never synthesize a recommendation from host-supplied identifiers.
-func Prepare(req domain.PrepareRequest) domain.PrepareResponse {
+func Empty(req domain.PrepareRequest) domain.PrepareResponse {
 	return domain.PrepareResponse{
 		Version: domain.ProtocolVersion, Request: req.Request, Epoch: req.Epoch,
 		Ruleset: "none", Items: []domain.Item{},
 	}
+}
+
+// Engine is assembled with local authority only. Query reuses all the gates,
+// skipping only the automatic delivery history.
+type Engine struct {
+	Gate     *gate.DeliveryGate
+	Provider domain.Provider
+	Source   builder.Local
+	Mode     domain.Mode
+	Recall   domain.SemanticRecall
+	Budget   int
+	Recheck  func() bool
+}
+
+func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bool, detail string) (domain.PrepareResponse, error) {
+	empty := Empty(req)
+	mode := policy.Restrict(e.Mode, req.Mode)
+	if mode == domain.Off {
+		return empty, nil
+	}
+	ref, ok := e.Gate.Policy.Ref(req.Repo)
+	o := e.Source
+	at := e.Gate.Clock.Now()
+	if !ok || o.Repo != req.Repo || ref.Commit != o.Commit || o.FailureRef == "" || o.FailureRef != req.FailureRef ||
+		o.Operation != req.Operation || o.Test != req.Test || o.Stage != req.Stage || o.Sequence == 0 ||
+		o.Run == "" || o.Job == "" || o.JobAttempt == "" || o.FailureRevision == "" ||
+		o.ObservedAt.IsZero() || o.ObservedAt.After(at) || !o.ExpiresAt.After(at) ||
+		ref.SyncedAt.After(at) || at.Sub(ref.SyncedAt) > gate.FreshnessWindow {
+		return empty, nil
+	}
+	db := e.Gate.State
+	set, err := e.Gate.Rules.Load(ctx, ref)
+	if err != nil {
+		return empty, err
+	}
+	var allowed []domain.Rule
+	dependencies := map[string]string{}
+	for _, r := range set.Rules {
+		if r.Project != ref.RepoID || !r.ExpiresAt.After(at) || len(r.Evidence) == 0 {
+			continue
+		}
+		check, err := e.Gate.Check(ctx, ref, set, r)
+		if err != nil {
+			return empty, err
+		}
+		if !check.AllowText || !check.SyncedAt.Equal(ref.SyncedAt) {
+			continue
+		}
+		allowed = append(allowed, r)
+		dependencies[r.ID], _ = builder.DependencyDigest(ref.Root, o.Operation, o.Test, r.WatchPaths)
+	}
+	if len(allowed) == 0 {
+		return empty, nil
+	}
+	scope := domain.Scope{RepoID: ref.RepoID, TaskID: string(req.Host) + "/" + req.Task, AttemptID: strconv.FormatUint(req.Attempt, 10), BaseRevision: ref.Commit,
+		WorkingRevision: builder.Hash(dependencies), FailureRevision: o.FailureRevision, RunID: o.Run, JobID: o.Job, JobAttempt: o.JobAttempt, OperationID: o.Operation, TestID: o.Test, Epoch: req.Epoch}
+	facts, err := e.Provider.Collect(ctx, scope)
+	if err != nil {
+		return empty, err
+	}
+	run := builder.Hash([]any{scope.RepoID, scope.TaskID, scope.AttemptID, o.FailureRef, o.Run, o.Job, o.JobAttempt, o.Operation, o.Test})
+	if err = db.PutRun(ctx, store.Run{ID: run, Scope: scope, CreatedAt: at}); err != nil {
+		return empty, err
+	}
+	// Local exports are full snapshots, so a single watermark protects them
+	// across short-lived processes. Partial sources resolve per field in Build.
+	fresh, err := acceptExport(ctx, db, run, o)
+	if err != nil || !fresh {
+		return empty, err
+	}
+	common := builder.Build(scope, at, facts, "")
+	ids := policy.Expand(ctx, common, allowed, e.Recall)
+	var candidates []policy.Candidate
+	seen := map[string]bool{}
+	generations := map[string]uint64{}
+	response := empty
+	response.Ruleset = set.Digest
+	for _, rule := range allowed {
+		if !ids[rule.ID] && detail != rule.ID {
+			continue
+		}
+		s := builder.Build(scope, at, facts, dependencies[rule.ID])
+		candidates = append(candidates, policy.Evaluate(rule, s, mode))
+	}
+	policy.ResolveConflicts(candidates)
+	var requested []policy.Candidate
+	for _, c := range candidates {
+		rule := c.Rule
+		if detail != "" && detail != rule.ID {
+			continue
+		}
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return empty, err
+		}
+		c.Decision.ID = hex.EncodeToString(nonce[:])
+		c.Item.DecisionID = c.Decision.ID
+		if err = db.InsertDecision(ctx, store.DecisionRecord{Decision: c.Decision, RunID: run, CreatedAt: at}); err != nil {
+			return empty, err
+		}
+		if !query {
+			prev, err := db.GetFactHead(ctx, run, "delivery/"+rule.ID, "engine")
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return empty, err
+			}
+			generations[rule.ID] = prev.Fact.Sequence + 1
+			if err == nil {
+				if c.Decision.Action == domain.Abstain || prev.Fact.EvidenceRef != c.Fingerprint {
+					if err := invalidate(ctx, db, prev, at); err != nil {
+						return empty, err
+					}
+				} else {
+					_, err = db.GetEvent(ctx, req.Repo, "engine", "invalid-"+prev.Fact.Value)
+					if err != nil && !errors.Is(err, store.ErrNotFound) {
+						return empty, err
+					}
+					seen[c.Fingerprint] = errors.Is(err, store.ErrNotFound)
+				}
+			}
+		}
+		requested = append(requested, c)
+	}
+	selected := policy.Select(requested, e.Budget, seen)
+	if len(selected) == 0 {
+		return response, nil
+	}
+	if !e.Recheck() {
+		return empty, nil
+	}
+	head, err := db.GetFactHead(ctx, run, "snapshot", "local")
+	if err != nil || head.Fact.Sequence != o.Sequence || head.Fact.Value != builder.Hash(o) {
+		return empty, err
+	}
+	for _, c := range selected {
+		check, err := e.Gate.Check(ctx, ref, set, c.Rule)
+		if err != nil {
+			return empty, err
+		}
+		now := e.Gate.Clock.Now()
+		dep, _ := builder.DependencyDigest(ref.Root, o.Operation, o.Test, c.Rule.WatchPaths)
+		if !check.AllowText || !check.SyncedAt.Equal(ref.SyncedAt) || dep != dependencies[c.Rule.ID] || !c.Rule.ExpiresAt.After(now) || !o.ExpiresAt.After(now) {
+			return empty, nil
+		}
+		remaining := min(c.Rule.ExpiresAt.Sub(now), o.ExpiresAt.Sub(now), ref.SyncedAt.Add(gate.FreshnessWindow).Sub(now))
+		if remaining < time.Millisecond {
+			continue
+		}
+		c.Item.TTLMS = min(c.Item.TTLMS, uint64(remaining.Milliseconds()))
+		if !query {
+			// Atomically reserve this generation against concurrent prepare processes.
+			inserted, err := db.PutFactHead(ctx, store.FactHead{RunID: run, Fact: domain.Fact{
+				Class: domain.Workspace, Field: "delivery/" + c.Rule.ID, Stream: "engine",
+				Sequence: generations[c.Rule.ID], Value: c.Decision.ID, EvidenceRef: c.Fingerprint,
+				OccurredAt: now, ReceivedAt: now,
+			}})
+			if err != nil {
+				return empty, err
+			}
+			if !inserted {
+				continue
+			}
+
+		}
+		response.Items = append(response.Items, c.Item)
+	}
+	return response, nil
+}
+
+func acceptExport(ctx context.Context, db *store.Store, run string, o builder.Local) (bool, error) {
+	f := domain.Fact{Class: domain.Workspace, Field: "snapshot", Stream: "local", Sequence: o.Sequence, Value: builder.Hash(o), ExpiresAt: o.ExpiresAt, OccurredAt: o.ObservedAt, ReceivedAt: o.ObservedAt}
+	ok, err := db.PutFactHead(ctx, store.FactHead{RunID: run, Fact: f})
+	if err != nil || ok {
+		return ok, err
+	}
+	head, err := db.GetFactHead(ctx, run, f.Field, f.Stream)
+	if err != nil || head.Fact.Sequence != o.Sequence {
+		return false, err
+	}
+	if head.Fact.Value != f.Value {
+		f.Stream = "conflict"
+		_, err = db.PutFactHead(ctx, store.FactHead{RunID: run, Fact: f, Conflict: true})
+		return false, err
+	}
+	conflict, err := db.GetFactHead(ctx, run, f.Field, "conflict")
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	return err == nil && conflict.Fact.Sequence < o.Sequence, err
+}
+
+func invalidate(ctx context.Context, db *store.Store, prev store.FactHead, at time.Time) error {
+	_, err := db.InsertEvent(ctx, domain.Event{Version: 1, Repo: prev.Fact.Scope.RepoID, Source: "engine", EventID: "invalid-" + prev.Fact.Value, DecisionID: prev.Fact.Value, Kind: domain.Invalidated, OccurredAt: at}, at)
+	return err
 }
