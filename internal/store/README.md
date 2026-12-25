@@ -12,11 +12,11 @@
   增加的 `draft`、`proposal_gate`、`repo_state`、`rule_state`。
 - 写锁等待超过 50 ms 时返回 `ErrBusy`，事务回滚并调用脱敏诊断回调
   （只含 operation / table / code / waited_ms）。调用方应跳过本轮，下一次请求再试。
+- `IngestFactHead` 额外处理同序号异值冲突、撤回与过期保留，`ListFactHeads` 可按
+  run 读取全部事实头（供 `internal/providers` 采集使用）。
 - `PutFactHead` 只接受更大的 `sequence`；`InsertEvent` 按
   `(repo, source, event_id)` 幂等；`ReplaceRuleIndex` 在一个事务内替换一个
   repo / commit / parser version 的全部规则行。
-- `IngestFactHead` 额外处理同序号异值冲突、撤回与过期保留，`ListFactHeads` 可按
-  run 读取全部事实头（供 `internal/providers` 采集使用）。
 
 ## 本机信任配置
 
@@ -92,6 +92,10 @@
 - `RuleParserVersion` 标识解析与摘要算法；改变它会让旧 `rule_index` 自然失效。
 
 ## 规则索引
+
+每次读取都用一次 `git rev-parse` 核实工作树根目录并将受信分支解析到提交。
+当分支正好指向固定提交时，该提交已通过类型和可达性检查。分支前进后，
+仍要另行验证固定提交的类型，并用 `git merge-base --is-ancestor` 检查它与已解析分支提交的关系。
 
 `GitRuleStore` 可传入 `WithRuleCache(sqliteStore)`。命中时先验证每个
 `rule_digest`、`ruleset_digest` 和 `rule_json`；任一项损坏就丢弃该缓存，
