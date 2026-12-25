@@ -81,32 +81,45 @@ test(
       ]),
     )
     // Synthetic authorization belongs exclusively to this disposable checkout.
-    const observation = {
+    const shared = {
+      v: 1,
       repo: c.repo,
-      commit,
+      operation: c.operation,
+      test: c.test,
+      observed_at,
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
+    }
+    put('context.json', {
+      v: 1,
+      mode: 'suggest',
+      project_mode: 'suggest',
+      collect: true,
+    })
+    put('ci.json', {
+      ...shared,
+      sequence: 5,
       failure_revision: commit,
       run: '7',
       job: 'integration-test',
       job_attempt: '2',
-      path: c.watchPaths[1],
-      stage: c.stage,
-      operation: c.operation,
-      test: c.test,
       error_code: 'flaky_db_lock',
       stack_tag: 'retry_transaction',
       db_engine: 'postgres',
-      proof_digest: dependency_digest,
-      retry_safe: true,
-      observed_at,
-      expires_at: new Date(Date.now() + 3600000).toISOString(),
       failure_ref: c.failureRef,
-    }
+    })
+    put('proof.json', {
+      ...shared,
+      sequence: 7,
+      dependency_digest,
+      retry_safe: true,
+    })
     const set = (sequence, runtime_db_engine) =>
-      put('context.json', {
-        v: 1,
-        mode: 'suggest',
-        project_mode: 'suggest',
-        observation: { ...observation, sequence, runtime_db_engine },
+      put('workspace.json', {
+        ...shared,
+        path: c.watchPaths[1],
+        stage: c.stage,
+        sequence,
+        runtime_db_engine,
       })
     const dsh = await probe(t, c)
     assert.deepEqual(await dsh.step('read'), [])

@@ -76,6 +76,9 @@ export function validate(c: Config) {
 export function version(c: Config) {
   const files = [
     join(c.home, 'context.json'),
+    join(c.home, 'ci.json'),
+    join(c.home, 'workspace.json'),
+    join(c.home, 'proof.json'),
     join(c.home, 'trust.json'),
     join(c.root, '.git', 'HEAD'),
     join(c.root, '.git', 'index'),
