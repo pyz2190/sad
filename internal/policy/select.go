@@ -101,7 +101,14 @@ func Evaluate(r domain.Rule, s domain.Snapshot, mode domain.Mode) Candidate {
 			if !builder.Known(c.Field) || len(c.Values) == 0 {
 				valid = false
 			}
-			related[c.Field] = builder.Hash([]any{f.Verified, f.Value, f.UnknownReason, f.Refs})
+			// A provider heartbeat changes its sequence, not the evidence.
+			refs := slices.Clone(f.Refs)
+			for i, id := range refs {
+				if source, _, ok := strings.Cut(id, ":"); ok && (source == "workspace" || source == "proof") {
+					refs[i] = source
+				}
+			}
+			related[c.Field] = builder.Hash([]any{f.Verified, f.Value, f.UnknownReason, refs})
 		}
 	}
 	if !valid || mode == domain.Off {

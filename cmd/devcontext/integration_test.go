@@ -13,6 +13,7 @@ import (
 
 	"github.com/pyz2190/sad/internal/builder"
 	"github.com/pyz2190/sad/internal/domain"
+	"github.com/pyz2190/sad/internal/providers"
 	"github.com/pyz2190/sad/internal/store"
 )
 
@@ -122,6 +123,22 @@ func TestCheckoutLifecycle(t *testing.T) {
 		t.Fatal(ask)
 	}
 	applied := expect(9, "postgres", prep, domain.Apply)
+	checkDecisionAccess := func(want bool) {
+		t.Helper()
+		p, _, err := localTrust(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := openGate(context.Background(), home, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.State.Close()
+		if allowDecision(context.Background(), g, applied.DecisionID) != want || allowDecision(context.Background(), g, "unknown-id") {
+			t.Fatalf("decision access: want %v for this project only", want)
+		}
+	}
+	checkDecisionAccess(true)
 	event := domain.Event{Version: 1, Repo: "checkout", Source: "dsh", EventID: "receipt", Kind: domain.Received, DecisionID: applied.DecisionID, OccurredAt: time.Now().UTC()}
 	receipt := func(want string) {
 		t.Helper()
@@ -148,6 +165,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	expect(9, "postgres", "query --json", domain.Apply)
 	trust.Repositories[0].RepoID = "different"
 	write("trust.json", trust)
+	checkDecisionAccess(false)
 	expect(9, "postgres", query, domain.Abstain)
 	trust.Repositories[0].RepoID = "checkout"
 	write("trust.json", trust)
@@ -169,9 +187,55 @@ func TestCheckoutLifecycle(t *testing.T) {
 	cfg.ProjectMode = domain.Suggest
 	expect(11, "postgres", prep, domain.Apply)
 	expect(12, "postgres", prep, domain.Abstain)
+	// Use independent source files, with unrelated sequence numbers, in
+	// the same SQLite database as the original single-export replay.
+	write("context.json", settings{V: 1, Mode: domain.Suggest, ProjectMode: domain.Suggest, Collect: true})
+	ci := providers.CIObservation{Version: 1, Repo: "checkout", FailureRef: "failed", FailureRevision: commit,
+		RunID: "7", JobID: "integration-test", JobAttempt: "2", Operation: "charge", Test: "lock",
+		ErrorCode: "flaky_db_lock", StackTag: "retry_transaction", DBEngine: "postgres", Sequence: 3, ObservedAt: now, ExpiresAt: now.Add(time.Hour)}
+	proof := providers.ProofObservation{Version: 1, Repo: "checkout", Operation: "charge", Test: "lock", Digest: sum,
+		RetrySafe: &safe, Sequence: 4, ObservedAt: now, ExpiresAt: now.Add(time.Hour)}
+	write("ci.json", ci)
+	write("proof.json", proof)
+	checkScene := func(seq uint64, engine, command string, want domain.Action, gap string) {
+		t.Helper()
+		write("workspace.json", providers.WorkspaceObservation{Version: 1, Repo: "checkout", Operation: "charge", Test: "lock",
+			Path: paths[0], Stage: "fix_ci", RuntimeDBEngine: engine, Sequence: seq, ObservedAt: now, ExpiresAt: now.Add(time.Hour)})
+		raw := call(command)
+		var res domain.PrepareResponse
+		if err := json.Unmarshal(raw, &res); err != nil || res.Items == nil {
+			t.Fatalf("bad response %s", raw)
+		}
+		if want == domain.Abstain {
+			if len(res.Items) != 0 || bytes.Contains(raw, []byte("重试")) || bytes.Contains(raw, []byte("锁竞争回归测试")) {
+				t.Fatalf("expected silence %s", raw)
+			}
+			return
+		}
+		if len(res.Items) != 1 || res.Items[0].RuleID != "payment.retry" || res.Items[0].Action != want || strings.Join(res.Items[0].Missing, ",") != gap {
+			t.Fatalf("seq=%d expected %s %s, got %s", seq, want, gap, raw)
+		}
+	}
+	checkScene(8, "", prep, domain.Caution, "runtime.db_engine")
+	checkScene(9, "postgres", prep, domain.Apply, "")
+	checkScene(10, "postgres", prep, domain.Abstain, "")
+	checkScene(11, "", query, domain.Caution, "runtime.db_engine")
+	checkScene(12, "mysql", prep, domain.Abstain, "")
+	checkScene(7, "postgres", query, domain.Abstain, "")
+	checkScene(12, "postgres", query, domain.Abstain, "")
+	checkScene(13, "postgres", query, domain.Apply, "")
+	req.FailureRef = "unrelated"
+	checkScene(13, "postgres", query, domain.Abstain, "")
+	req.FailureRef = "failed"
+	if err := os.Remove(filepath.Join(home, "proof.json")); err != nil {
+		t.Fatal(err)
+	}
+	checkScene(13, "postgres", query, domain.Caution, "retry_safe")
+	write("proof.json", proof)
 	if err := os.WriteFile(paths[0], []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	checkScene(14, "postgres", query, domain.Caution, "retry_safe")
 	if got := expect(12, "postgres", query, domain.Caution); got.Missing[0] != "retry_safe" {
 		t.Fatal(got)
 	}
@@ -183,6 +247,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
+	checkDecisionAccess(false)
 	expect(13, "postgres", query, domain.Abstain)
 	req.Repo = "other"
 	expect(14, "postgres", query, domain.Abstain)

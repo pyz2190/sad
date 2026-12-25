@@ -99,6 +99,7 @@ type Engine struct {
 	Gate     *gate.DeliveryGate
 	Provider domain.Provider
 	Source   builder.Local
+	Scene    *builder.Scene
 	Mode     domain.Mode
 	Recall   domain.SemanticRecall
 	Budget   int
@@ -147,17 +148,22 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	scope := domain.Scope{RepoID: ref.RepoID, TaskID: string(req.Host) + "/" + req.Task, AttemptID: strconv.FormatUint(req.Attempt, 10), BaseRevision: ref.Commit,
 		WorkingRevision: builder.Hash(dependencies), FailureRevision: o.FailureRevision, RunID: o.Run, JobID: o.Job, JobAttempt: o.JobAttempt, OperationID: o.Operation, TestID: o.Test, Epoch: req.Epoch}
-	facts, err := e.Provider.Collect(ctx, scope)
-	if err != nil {
-		return empty, err
-	}
 	run := builder.Hash([]any{scope.RepoID, scope.TaskID, scope.AttemptID, o.FailureRef, o.Run, o.Job, o.JobAttempt, o.Operation, o.Test})
-	if err = db.PutRun(ctx, store.Run{ID: run, Scope: scope, CreatedAt: at}); err != nil {
-		return empty, err
+	var facts []domain.Fact
+	var fresh bool
+	if e.Scene != nil {
+		run = builder.Hash([]string{run, scope.BaseRevision, scope.FailureRevision})
+		facts, fresh, err = e.Scene.Collect(ctx, db, run, scope, at, ref, allowed, dependencies)
+	} else {
+		facts, err = e.Provider.Collect(ctx, scope)
+		if err != nil {
+			return empty, err
+		}
+		if err = db.PutRun(ctx, store.Run{ID: run, Scope: scope, CreatedAt: at}); err != nil {
+			return empty, err
+		}
+		fresh, err = acceptExport(ctx, db, run, o)
 	}
-	// Local exports are full snapshots, so a single watermark protects them
-	// across short-lived processes. Partial sources resolve per field in Build.
-	fresh, err := acceptExport(ctx, db, run, o)
 	if err != nil || !fresh {
 		return empty, err
 	}
@@ -220,9 +226,15 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	if !e.Recheck() {
 		return empty, nil
 	}
-	head, err := db.GetFactHead(ctx, run, "snapshot", "local")
-	if err != nil || head.Fact.Sequence != o.Sequence || head.Fact.Value != builder.Hash(o) {
-		return empty, err
+	if e.Scene != nil {
+		if current, err := e.Scene.Current(ctx, db, run); err != nil || !current {
+			return empty, err
+		}
+	} else {
+		head, err := db.GetFactHead(ctx, run, "snapshot", "local")
+		if err != nil || head.Fact.Sequence != o.Sequence || head.Fact.Value != builder.Hash(o) {
+			return empty, err
+		}
 	}
 	for _, c := range selected {
 		check, err := e.Gate.Check(ctx, ref, set, c.Rule)

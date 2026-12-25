@@ -23,6 +23,39 @@ func findRule(t *testing.T, set domain.RuleSet, id string) domain.Rule {
 	return domain.Rule{}
 }
 
+func TestVerifyAnchorTipAndAncestry(t *testing.T) {
+	ctx := context.Background()
+	repo, pin := newRulesRepo(t, "TRUSTED")
+	trusted := trustedRepo("checkout", repo, pin)
+	s := NewGitRuleStore(nil)
+	check := func(r TrustedRepository, valid bool) {
+		t.Helper()
+		err := s.verifyAnchor(ctx, r)
+		if (valid && err != nil) || (!valid && !errors.Is(err, ErrUntrusted)) {
+			t.Fatalf("want trusted=%t: %v", valid, err)
+		}
+	}
+	check(trusted, true)
+	other := trusted
+	other.Branch = "missing"
+	check(other, false)
+	other = trusted
+	other.Root = filepath.Join(repo.dir, "service")
+	check(other, false)
+	other = trusted
+	other.Commit = strings.Repeat("0", 40)
+	check(other, false)
+	other.Commit = repo.git("rev-parse", "HEAD^{tree}")
+	check(other, false)
+	repo.write("docs/notes", "advance main")
+	repo.commit("advance main")
+	check(trusted, true)
+	repo.git("switch", "-c", "unmerged")
+	repo.write("docs/notes", "private change")
+	other.Commit = repo.commit("only on another branch")
+	check(other, false)
+}
+
 func TestGitRuleStoreLoadsPinnedCommitNotBranchOrWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo, trusted := newRulesRepo(t, "TRUSTED-HINT")

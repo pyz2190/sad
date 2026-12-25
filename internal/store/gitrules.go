@@ -266,13 +266,26 @@ func (s *GitRuleStore) listTree(ctx context.Context, root, commit string) (map[s
 }
 
 func (s *GitRuleStore) verifyAnchor(ctx context.Context, repo TrustedRepository) error {
-	top, err := s.git(ctx, repo.Root, "rev-parse", "--show-toplevel")
+	// Resolve the trusted ref to a commit and verify the worktree root in
+	// one process. A cache hit still performs this check on every request.
+	branchRef := "refs/heads/" + repo.Branch
+	out, err := s.git(ctx, repo.Root, "rev-parse", "--show-toplevel", "--verify", "--quiet", branchRef+"^{commit}")
 	if err != nil {
-		return fmt.Errorf("%w: cannot resolve repository top level: %v", ErrUntrusted, err)
+		return fmt.Errorf("%w: cannot verify repository root and trusted branch: %v", ErrUntrusted, err)
 	}
-	topPath, err := canonicalPath(strings.TrimSpace(string(top)))
+	top, tip, ok := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	tip = strings.TrimSuffix(tip, "\r")
+	if !ok || !commitPattern.MatchString(tip) {
+		return fmt.Errorf("%w: unexpected repository identity", ErrUntrusted)
+	}
+	topPath, err := canonicalPath(strings.TrimSuffix(top, "\r"))
 	if err != nil || !samePath(topPath, repo.Root) {
 		return fmt.Errorf("%w: root is not the authorized repository top level", ErrUntrusted)
+	}
+	// ^{commit} already established the object type. A commit is always
+	// reachable from itself. Never use this shortcut for an older pin.
+	if tip == repo.Commit {
+		return nil
 	}
 
 	commitOut, err := s.git(ctx, repo.Root, "rev-parse", "--verify", "--quiet", repo.Commit+"^{commit}")
@@ -280,11 +293,7 @@ func (s *GitRuleStore) verifyAnchor(ctx context.Context, repo TrustedRepository)
 		return fmt.Errorf("%w: pinned commit is unavailable", ErrUntrusted)
 	}
 
-	branchRef := "refs/heads/" + repo.Branch
-	if _, err := s.git(ctx, repo.Root, "rev-parse", "--verify", "--quiet", branchRef+"^{commit}"); err != nil {
-		return fmt.Errorf("%w: trusted branch is unavailable", ErrUntrusted)
-	}
-	if _, err := s.git(ctx, repo.Root, "merge-base", "--is-ancestor", repo.Commit, branchRef); err != nil {
+	if _, err := s.git(ctx, repo.Root, "merge-base", "--is-ancestor", repo.Commit, tip); err != nil {
 		if gitExitCode(err) == 1 {
 			return fmt.Errorf("%w: pinned commit is not reachable from trusted branch", ErrUntrusted)
 		}

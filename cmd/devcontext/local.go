@@ -26,6 +26,7 @@ type settings struct {
 	ProjectMode domain.Mode         `json:"project_mode"`
 	Budget      *int                `json:"budget,omitempty"`
 	Semantic    bool                `json:"semantic,omitempty"`
+	Collect     bool                `json:"collect,omitempty"`
 	Neighbors   map[string][]string `json:"neighbors,omitempty"`
 	Observation builder.Local       `json:"observation"`
 }
@@ -159,6 +160,20 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 	}
 	defer g.State.Close()
 	engine := app.Engine{Gate: g, Provider: cfg.Observation, Source: cfg.Observation, Mode: mode, Budget: policy.DefaultBudget}
+	if cfg.Collect {
+		if cfg.Observation != (builder.Local{}) {
+			return errors.New("ambiguous collection mode")
+		}
+		scene, err := builder.ReadScene(home)
+		if errors.Is(err, os.ErrNotExist) {
+			return write(empty)
+		}
+		if err != nil {
+			return err
+		}
+		engine.Scene = scene
+		engine.Source = scene.Identity(ref, g.Clock.Now())
+	}
 	if cfg.Budget != nil {
 		engine.Budget = *cfg.Budget
 	}
@@ -193,6 +208,29 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 		}
 	}
 	return err
+}
+
+// Decision-scoped feedback commands may share a database across repositories.
+// Authorize both the preview and the actual write against the current root.
+func allowDecision(ctx context.Context, g *gate.DeliveryGate, id string) bool {
+	d, err := g.State.GetDecision(ctx, id)
+	if err != nil {
+		return false
+	}
+	run, err := g.State.GetRun(ctx, d.RunID)
+	if err != nil {
+		return false
+	}
+	ref, ok := g.Policy.Ref(run.Scope.RepoID)
+	now := g.Clock.Now()
+	if !ok || !inRepo(ref) || ref.Commit != run.Scope.BaseRevision || now.Before(ref.SyncedAt) || now.Sub(ref.SyncedAt) > gate.FreshnessWindow {
+		return false
+	}
+	state, err := g.State.GetRepoState(ctx, ref.RepoID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	return err == nil && !state.Paused && state.ActiveCommit == ref.Commit && state.SyncedAt.Equal(ref.SyncedAt)
 }
 
 func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -291,6 +329,10 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	g, err := openGate(ctx, home, p)
 	if err != nil {
 		return err
+	}
+	if args[0] == "feedback" && len(args) >= 4 && args[2] == "--decision" && !allowDecision(ctx, g, args[3]) {
+		g.State.Close()
+		return errors.New("decision unavailable")
 	}
 	defer g.State.Close()
 	if len(args) == 2 && args[1] == "--json" {

@@ -21,9 +21,23 @@ go test -count=1 ./internal/domain ./internal/matcher ./internal/builder ./inter
 
 1. 在项目根执行 `devcontext init` 创建工作区目录。此命令没有授予权限。将本机 `DEVCONTEXT_HOME` 指向仓库以外、只有受信用户可写的绝对目录，默认使用用户配置目录下的 `devcontext`。
 2. 由授权流程准备 [trust.json](../../internal/store/README.md)，绑定仓库 ID、根目录、受信分支、完整提交和同步时点。运行 `devcontext sync --repo checkout` 校验证据文件并激活该版本。执行 `devcontext doctor --host dsh` 查看协议版本、二进制、项目和同步检查结果。另支持 `codex` 和 `claude-code`。
-3. 本地采集端将完整导出写入同目录的 `context.json`。字段见 [Local](../../internal/builder/local.go) 和 [示例生成过程](replay.py)。每次更新推进 `observation.sequence`，时间使用 UTC。该入口只接收受信数据，尚未接入自动 CI 采集。缺少真实运行身份或授权时不生成结论。不要用宿主日志、项目文件或用户输入代填。
+3. 在同目录写入 `context.json`，例如 `{"v":1,"mode":"suggest","project_mode":"suggest","collect":true}`。CLI 会通过 [Collector](../../internal/providers/README.md) 读入已同步的 CI 材料、工作区观测和独立证明。采集文件格式见下文。缺少运行身份或授权时静默。不要用宿主日志或用户输入代填。
 4. `devcontext digest --repo checkout --rule payment.retry --operation charge --test lock` 根据受信规则的 `watch_paths`、实际文件内容、操作和测试计算 SHA-256 摘要。摘要仅用于绑定独立验证结果，不能证明重试安全。示例的合成证明仅用于临时仓库。
 5. 在受信根目录向 `devcontext prepare --json`、`devcontext query --json` 或 `devcontext query --json --rule payment.retry` 的标准输入传入一份 [v1 请求](../../contracts/v1/prepare.request.json)。详情查询会重新鉴权。自动提示写出后记录 delivered。宿主另行用 `feedback --json` 关联真实的 received、exposed 或 adopted 证据，不能根据写出成功推测这些结果。草稿入口为 `propose --json`。
+
+## 采集文件
+
+在 `DEVCONTEXT_HOME` 下分别更新以下文件。CLI 仅做本机采集，CI 服务下载和证明签发由受信流程完成。工作树里的同名 JSON 不能提供授权或安全证明。
+
+| 文件 | 内容与用途 |
+| --- | --- |
+| `ci.json` | 已同步的历史失败、作业和尝试。请求的 failure_ref 必须匹配 |
+| `workspace.json` | 当前阶段、路径、数据库。缺少当前库时不会使用上次的值 |
+| `proof.json` | 可选。retry_safe 只在独立证明绑定当前操作、测试和受信规则的 watch_paths 时生效 |
+
+三个文件使用各自的正整数 sequence，更新时各自递增，时间使用 UTC。避免直接就地覆盖半份文件。工作区变化无需改写历史故障。Git 项目标识取自已经通过根目录、固定提交和受信分支校验的规则集。采集器会持久化各字段的最高序号，交付前再次核对文件和来源版本。完整示例见 [独立进程回放](replay.py)。
+
+原有单文件 `observation` 入口可用于兼容回放，字段见 [Local](../../internal/builder/local.go)。它与 `collect: true` 互斥，采集失败不会自动切换来源。
 
 ## 可调项
 

@@ -44,21 +44,22 @@ def replay(exe, home):
     digest, _ = cli("digest", "--repo", "checkout", "--rule", "payment.retry",
                     "--operation", "charge", "--test", "lock")
     request = json.loads((REPO / "contracts/v1/prepare.request.json").read_bytes())
-    observation = dict(
-        repo="checkout", commit=commit, failure_revision=commit, run="7",
-        job="integration-test", job_attempt="2", path="service/payment/charge.go",
-        stage="fix_ci", operation="charge", test="lock", error_code="flaky_db_lock",
-        stack_tag="retry_transaction", db_engine="postgres", retry_safe=True,
-        proof_digest=digest["dependency_digest"], observed_at=now.isoformat(),
-        expires_at=(now + dt.timedelta(hours=1)).isoformat(),
-        failure_ref=request["failure_ref"])
+    shared = dict(v=1, repo="checkout", operation="charge", test="lock",
+                  observed_at=now.isoformat(),
+                  expires_at=(now + dt.timedelta(hours=1)).isoformat())
+    put("context.json", dict(v=1, mode="suggest", project_mode="suggest", collect=True))
+    put("ci.json", dict(shared, failure_revision=commit, run="7",
+                        job="integration-test", job_attempt="2", sequence=5,
+                        error_code="flaky_db_lock", stack_tag="retry_transaction",
+                        db_engine="postgres", failure_ref=request["failure_ref"]))
+    put("proof.json", dict(shared, sequence=7, retry_safe=True,
+                           dependency_digest=digest["dependency_digest"]))
     steps = [("", "prepare", ["caution"]), ("postgres", "prepare", ["apply"]),
              ("postgres", "prepare", []), ("postgres", "query", ["apply"]),
              ("mysql", "prepare", []), ("mysql", "query", [])]
     for seq, (db, command, expected) in enumerate(steps, start=1):
-        observation.update(runtime_db_engine=db, sequence=seq)
-        put("context.json", dict(v=1, mode="suggest", project_mode="suggest",
-                                 observation=observation))
+        put("workspace.json", dict(shared, path="service/payment/charge.go",
+                                   stage="fix_ci", runtime_db_engine=db, sequence=seq))
         request.update(request=f"r{seq}", epoch=seq)
         args = [command, "--json"]
         if command == "query":
