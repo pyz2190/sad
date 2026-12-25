@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/node /opt/devcontext/adapters/codex/hook.mjs /var/local/devcontext/adapter.json"
+          }
+        ]
+      }
+    ]
+  }
+}

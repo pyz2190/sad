@@ -1,0 +1,37 @@
+[
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "tool_response": {
+      "exit_code": 1,
+      "output": "CHECKOUT_LOCK_CONTENTION"
+    }
+  },
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "tool_response": {
+      "exit_code": 0,
+      "output": "CHECKOUT_LOCK_CONTENTION"
+    }
+  },
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "tool_response": "truncated output"
+  },
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "tool_response": "CHECKOUT_LOCK_CONTENTION"
+  },
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_response": "CHECKOUT_LOCK_CONTENTION"
+  }
+]

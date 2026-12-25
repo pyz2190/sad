@@ -1,0 +1,35 @@
+[
+  {
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "is_interrupt": false,
+    "error": "CHECKOUT_LOCK_CONTENTION"
+  },
+  {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "tool_response": "CHECKOUT_LOCK_CONTENTION"
+  },
+  {
+    "hook_event_name": "PermissionDenied",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "is_interrupt": false,
+    "error": "CHECKOUT_LOCK_CONTENTION"
+  },
+  {
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "is_interrupt": true,
+    "error": "CHECKOUT_LOCK_CONTENTION"
+  },
+  {
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "session_id": "example",
+    "is_interrupt": false
+  }
+]
