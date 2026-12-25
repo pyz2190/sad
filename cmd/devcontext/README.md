@@ -24,6 +24,7 @@ go test -count=1 ./internal/domain ./internal/matcher ./internal/builder ./inter
 3. 本地采集端将完整导出写入同目录的 `context.json`。字段见 [Local](../../internal/builder/local.go) 和 [示例生成过程](replay.py)。每次更新推进 `observation.sequence`，时间使用 UTC。该入口只接收受信数据，尚未接入自动 CI 采集。缺少真实运行身份或授权时不生成结论。不要用宿主日志、项目文件或用户输入代填。
 4. `devcontext digest --repo checkout --rule payment.retry --operation charge --test lock` 根据受信规则的 `watch_paths`、实际文件内容、操作和测试计算 SHA-256 摘要。摘要仅用于绑定独立验证结果，不能证明重试安全。示例的合成证明仅用于临时仓库。
 5. 在受信根目录向 `devcontext prepare --json`、`devcontext query --json` 或 `devcontext query --json --rule payment.retry` 的标准输入传入一份 [v1 请求](../../contracts/v1/prepare.request.json)。详情查询会重新鉴权。自动提示写出后记录 delivered。宿主另行用 `feedback --json` 关联真实的 received、exposed 或 adopted 证据，不能根据写出成功推测这些结果。草稿入口为 `propose --json`。
+6. `feedback --json --replay` 把回放事件隔离标记，不进入真实采用计数。`feedback --preview --decision <id>` 预览脱敏 C48 反例；确认后用 `feedback --confirm --decision <id> --out <path>` 写出，文件独占创建且不覆盖已有路径。重复投递按仓库、来源、事件 ID 幂等；同键异值进入隔离冲突记录。详见 [feedback 说明](../../internal/feedback/README.md)。
 
 ## 可调项
 
