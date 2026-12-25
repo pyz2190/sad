@@ -13,9 +13,15 @@ import (
 // EventRecord is an event plus the local receive time. ReceivedAt is always
 // assigned locally and is never taken from the host-supplied Event.
 type EventRecord struct {
-	Event      domain.Event
-	ReceivedAt time.Time
+	Event         domain.Event
+	ReceivedAt    time.Time
+	PayloadDigest string
+	Replay        bool
+	Conflict      bool
 }
+
+const eventColumns = `version, repo, source, event_id, decision_id, kind,
+	occurred_at, evidence_ref, received_at, payload_digest, replay, conflict`
 
 // InsertEvent stores an event keyed by (repo, source, event_id). A duplicate
 // key is not an error and returns inserted=false without modifying the row.
@@ -57,18 +63,14 @@ func (s *Store) InsertEvent(ctx context.Context, event domain.Event, receivedAt 
 	return inserted, err
 }
 
-// GetEvent returns one event or ErrNotFound.
-func (s *Store) GetEvent(ctx context.Context, repo, source, eventID string) (EventRecord, error) {
+func scanEvent(scanner interface{ Scan(...any) error }) (EventRecord, error) {
 	var (
 		record                 EventRecord
 		kind                   string
 		occurredAt, receivedAt string
+		replay, conflict       int
 	)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT version, repo, source, event_id, decision_id, kind,
-		       occurred_at, evidence_ref, received_at
-		FROM event WHERE repo = ? AND source = ? AND event_id = ?`,
-		repo, source, eventID).Scan(
+	err := scanner.Scan(
 		&record.Event.Version,
 		&record.Event.Repo,
 		&record.Event.Source,
@@ -78,19 +80,35 @@ func (s *Store) GetEvent(ctx context.Context, repo, source, eventID string) (Eve
 		&occurredAt,
 		&record.Event.EvidenceRef,
 		&receivedAt,
+		&record.PayloadDigest,
+		&replay,
+		&conflict,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return EventRecord{}, ErrNotFound
-	}
 	if err != nil {
-		return EventRecord{}, fmt.Errorf("store: get event: %w", err)
+		return EventRecord{}, err
 	}
 	record.Event.Kind = domain.EventKind(kind)
+	record.Replay = replay != 0
+	record.Conflict = conflict != 0
 	if record.Event.OccurredAt, err = decodeTime(occurredAt); err != nil {
 		return EventRecord{}, err
 	}
 	if record.ReceivedAt, err = decodeTime(receivedAt); err != nil {
 		return EventRecord{}, err
+	}
+	return record, nil
+}
+
+// GetEvent returns one event or ErrNotFound.
+func (s *Store) GetEvent(ctx context.Context, repo, source, eventID string) (EventRecord, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+eventColumns+`
+		FROM event WHERE repo = ? AND source = ? AND event_id = ?`, repo, source, eventID)
+	record, err := scanEvent(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EventRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return EventRecord{}, fmt.Errorf("store: get event: %w", err)
 	}
 	return record, nil
 }

@@ -7,12 +7,13 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version written by Migrate.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 var migrations = []string{
 	schemaV1,
 	schemaV2,
 	schemaV3,
+	schemaV4,
 }
 
 const schemaV1 = `
@@ -159,6 +160,30 @@ CREATE TABLE rule_state (
 );
 
 CREATE UNIQUE INDEX rule_state_one_active ON rule_state(repo_id, rule_id) WHERE state = 'active';
+`
+
+const schemaV4 = `
+ALTER TABLE decision ADD COLUMN snapshot_fields_json TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE event ADD COLUMN payload_digest TEXT NOT NULL DEFAULT '';
+ALTER TABLE event ADD COLUMN replay INTEGER NOT NULL DEFAULT 0 CHECK (replay IN (0, 1));
+ALTER TABLE event ADD COLUMN conflict INTEGER NOT NULL DEFAULT 0 CHECK (conflict IN (0, 1));
+
+CREATE TABLE event_conflict (
+	repo TEXT NOT NULL,
+	source TEXT NOT NULL,
+	event_id TEXT NOT NULL,
+	decision_id TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	occurred_at TEXT NOT NULL,
+	evidence_ref TEXT NOT NULL,
+	received_at TEXT NOT NULL,
+	payload_digest TEXT NOT NULL,
+	replay INTEGER NOT NULL DEFAULT 0 CHECK (replay IN (0, 1)),
+	PRIMARY KEY (repo, source, event_id, payload_digest)
+);
+
+CREATE INDEX event_conflict_repo ON event_conflict(repo);
 `
 
 // Migrate applies pending schema migrations in order. It is idempotent and

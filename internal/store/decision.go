@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,9 +13,10 @@ import (
 
 // DecisionRecord is a domain decision plus the local run and time it belongs to.
 type DecisionRecord struct {
-	RunID     string
-	Decision  domain.Decision
-	CreatedAt time.Time
+	RunID          string
+	Decision       domain.Decision
+	CreatedAt      time.Time
+	SnapshotFields map[string]domain.ResolvedFact
 }
 
 // InsertDecision stores an immutable decision. Inserting the same ID twice is
@@ -35,6 +37,10 @@ func (s *Store) InsertDecision(ctx context.Context, record DecisionRecord) error
 	if err != nil {
 		return err
 	}
+	snapshotFields, err := encodeDecisionSnapshot(record.SnapshotFields)
+	if err != nil {
+		return err
+	}
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = s.now()
 	}
@@ -43,8 +49,8 @@ func (s *Store) InsertDecision(ctx context.Context, record DecisionRecord) error
 			INSERT INTO decision (
 				id, run_id, rule_id, rule_digest, snapshot_digest, policy_version,
 				revision, mode, result, action, reason, missing_json,
-				evidence_refs_json, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				evidence_refs_json, created_at, snapshot_fields_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.Decision.ID,
 			record.RunID,
 			record.Decision.RuleID,
@@ -59,6 +65,7 @@ func (s *Store) InsertDecision(ctx context.Context, record DecisionRecord) error
 			missing,
 			evidenceRefs,
 			encodeTime(record.CreatedAt),
+			snapshotFields,
 		)
 		return err
 	})
@@ -73,11 +80,12 @@ func (s *Store) GetDecision(ctx context.Context, id string) (DecisionRecord, err
 		result                        int
 		missingJSON, evidenceRefsJSON string
 		createdAt                     string
+		snapshotFieldsJSON            string
 	)
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, run_id, rule_id, rule_digest, snapshot_digest, policy_version,
 		       revision, mode, result, action, reason, missing_json,
-		       evidence_refs_json, created_at
+		       evidence_refs_json, created_at, snapshot_fields_json
 		FROM decision WHERE id = ?`, id).Scan(
 		&record.Decision.ID,
 		&record.RunID,
@@ -93,6 +101,7 @@ func (s *Store) GetDecision(ctx context.Context, id string) (DecisionRecord, err
 		&missingJSON,
 		&evidenceRefsJSON,
 		&createdAt,
+		&snapshotFieldsJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DecisionRecord{}, ErrNotFound
@@ -113,5 +122,30 @@ func (s *Store) GetDecision(ctx context.Context, id string) (DecisionRecord, err
 	if record.CreatedAt, err = decodeTime(createdAt); err != nil {
 		return DecisionRecord{}, err
 	}
+	if record.SnapshotFields, err = decodeDecisionSnapshot(snapshotFieldsJSON); err != nil {
+		return DecisionRecord{}, err
+	}
 	return record, nil
+}
+
+func encodeDecisionSnapshot(fields map[string]domain.ResolvedFact) (string, error) {
+	if len(fields) == 0 {
+		return "{}", nil
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return "", fmt.Errorf("store: encode decision snapshot fields: %w", err)
+	}
+	return string(raw), nil
+}
+
+func decodeDecisionSnapshot(raw string) (map[string]domain.ResolvedFact, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var fields map[string]domain.ResolvedFact
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return nil, fmt.Errorf("store: decode decision snapshot fields: %w", err)
+	}
+	return fields, nil
 }
