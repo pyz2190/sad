@@ -15,6 +15,8 @@
 - `PutFactHead` 只接受更大的 `sequence`；`InsertEvent` 按
   `(repo, source, event_id)` 幂等；`ReplaceRuleIndex` 在一个事务内替换一个
   repo / commit / parser version 的全部规则行。
+- `IngestFactHead` 额外处理同序号异值冲突、撤回与过期保留，`ListFactHeads` 可按
+  run 读取全部事实头（供 `internal/providers` 采集使用）。
 
 ## 本机信任配置
 
