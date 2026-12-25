@@ -170,6 +170,7 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	common := builder.Build(scope, at, facts, "")
 	ids := policy.Expand(ctx, common, allowed, e.Recall)
 	var candidates []policy.Candidate
+	snapshots := map[string]domain.Snapshot{}
 	seen := map[string]bool{}
 	generations := map[string]uint64{}
 	response := empty
@@ -179,6 +180,7 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 			continue
 		}
 		s := builder.Build(scope, at, facts, dependencies[rule.ID])
+		snapshots[rule.ID] = s
 		candidates = append(candidates, policy.Evaluate(rule, s, mode))
 	}
 	policy.ResolveConflicts(candidates)
@@ -194,7 +196,10 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		}
 		c.Decision.ID = hex.EncodeToString(nonce[:])
 		c.Item.DecisionID = c.Decision.ID
-		if err = db.InsertDecision(ctx, store.DecisionRecord{Decision: c.Decision, RunID: run, CreatedAt: at}); err != nil {
+		if err = db.InsertDecision(ctx, store.DecisionRecord{
+			Decision: c.Decision, RunID: run, CreatedAt: at,
+			SnapshotFields: snapshots[rule.ID].Fields,
+		}); err != nil {
 			return empty, err
 		}
 		if !query {

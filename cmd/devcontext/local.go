@@ -5,12 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 
 	"github.com/pyz2190/sad/internal/app"
 	"github.com/pyz2190/sad/internal/builder"
@@ -234,7 +231,7 @@ func allowDecision(ctx context.Context, g *gate.DeliveryGate, id string) bool {
 }
 
 func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: devcontext init | doctor --host <host> | sync --repo <repo> | digest --repo <repo> --rule <id> --operation <op> --test <test> | prepare --json | query --json [--rule <id>] | propose --json | feedback --json")
+	usage := errors.New("usage: devcontext init | doctor --host <host> | sync --repo <repo> | digest --repo <repo> --rule <id> --operation <op> --test <test> | prepare --json | query --json [--rule <id>] | propose --json | feedback --json [--replay] | feedback --preview --decision <id> | feedback --confirm --decision <id> --out <path>")
 	if len(args) == 0 {
 		return usage
 	}
@@ -335,6 +332,27 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		return errors.New("decision unavailable")
 	}
 	defer g.State.Close()
+	if args[0] == "feedback" {
+		switch {
+		case len(args) == 2 && args[1] == "--json":
+			return recordFeedback(ctx, g, in, out, false)
+		case len(args) == 3 && args[1] == "--json" && args[2] == "--replay":
+			return recordFeedback(ctx, g, in, out, true)
+		case len(args) == 4 && args[1] == "--preview" && args[2] == "--decision":
+			preview, err := app.PreviewC48(ctx, g.State, args[3])
+			if err != nil {
+				return err
+			}
+			return write(preview.Case)
+		case len(args) == 6 && args[1] == "--confirm" && args[2] == "--decision" && args[4] == "--out":
+			if err := app.ConfirmExportC48(ctx, g.State, args[3], args[5], true); err != nil {
+				return err
+			}
+			return write(map[string]any{"exported": true, "decision": args[3], "path": args[5]})
+		default:
+			return usage
+		}
+	}
 	if len(args) == 2 && args[1] == "--json" {
 		switch args[0] {
 		case "propose":
@@ -351,12 +369,6 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 				return err
 			}
 			return write(result)
-		case "feedback":
-			inserted, err := feedback(ctx, g, in)
-			if err != nil {
-				return err
-			}
-			return write(map[string]bool{"inserted": inserted})
 		}
 	}
 	if len(args) < 3 || args[1] != "--repo" {
@@ -407,40 +419,14 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	return usage
 }
 
-var eventKey = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$`)
-
-func feedback(ctx context.Context, g *gate.DeliveryGate, in io.Reader) (bool, error) {
-	var e domain.Event
-	raw, err := io.ReadAll(io.LimitReader(in, 65537))
-	invalid := errors.New("invalid or unauthorized feedback")
-	if err != nil || len(raw) > 65536 || !json.Valid(raw) || gate.CheckDuplicateKeys(raw) != nil || strict(raw, &e) != nil || e.Version != 1 || !eventKey.MatchString(e.EventID) || (e.EvidenceRef != "" && !eventKey.MatchString(e.EvidenceRef)) || e.OccurredAt.IsZero() || e.OccurredAt.After(g.Clock.Now()) {
-		return false, invalid
+func recordFeedback(ctx context.Context, g *gate.DeliveryGate, in io.Reader, out io.Writer, replay bool) error {
+	event, err := app.DecodeFeedback(in)
+	if err != nil {
+		return err
 	}
-	if e.Kind != domain.Received && e.Kind != domain.Exposed && e.Kind != domain.Adopted {
-		return false, invalid
+	result, err := app.RecordFeedback(ctx, app.FeedbackDeps{Gate: g, InRepo: inRepo}, event, replay)
+	if err != nil {
+		return err
 	}
-	ref, ok := g.Policy.Ref(e.Repo)
-	if !ok || !inRepo(ref) {
-		return false, invalid
-	}
-	sent, err := g.State.GetEvent(ctx, e.Repo, "engine", "sent-"+e.DecisionID)
-	if err != nil || sent.Event.Kind != domain.Delivered || sent.Event.DecisionID != e.DecisionID || e.OccurredAt.Before(sent.Event.OccurredAt) {
-		return false, invalid
-	}
-	d, err := g.State.GetDecision(ctx, e.DecisionID)
-	if err != nil || d.Decision.Action == domain.Abstain || d.Decision.Mode != domain.Suggest {
-		return false, invalid
-	}
-	run, err := g.State.GetRun(ctx, d.RunID)
-	if err != nil || run.Scope.RepoID != e.Repo || !strings.HasPrefix(run.Scope.TaskID, e.Source+"/") || strings.Contains(e.Source, "/") {
-		return false, invalid
-	}
-	added, err := g.State.InsertEvent(ctx, e, g.Clock.Now())
-	if err == nil && !added {
-		previous, readErr := g.State.GetEvent(ctx, e.Repo, e.Source, e.EventID)
-		if readErr != nil || builder.Hash(previous.Event) != builder.Hash(e) {
-			return false, fmt.Errorf("conflicting feedback")
-		}
-	}
-	return added, err
+	return json.NewEncoder(out).Encode(map[string]bool{"inserted": result.Inserted})
 }

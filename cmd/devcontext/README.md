@@ -24,6 +24,7 @@ go test -count=1 ./internal/domain ./internal/matcher ./internal/builder ./inter
 3. 在同目录写入 `context.json`，例如 `{"v":1,"mode":"suggest","project_mode":"suggest","collect":true}`。CLI 会通过 [Collector](../../internal/providers/README.md) 读入已同步的 CI 材料、工作区观测和独立证明。采集文件格式见下文。缺少运行身份或授权时静默。不要用宿主日志或用户输入代填。
 4. `devcontext digest --repo checkout --rule payment.retry --operation charge --test lock` 根据受信规则的 `watch_paths`、实际文件内容、操作和测试计算 SHA-256 摘要。摘要仅用于绑定独立验证结果，不能证明重试安全。示例的合成证明仅用于临时仓库。
 5. 在受信根目录向 `devcontext prepare --json`、`devcontext query --json` 或 `devcontext query --json --rule payment.retry` 的标准输入传入一份 [v1 请求](../../contracts/v1/prepare.request.json)。详情查询会重新鉴权。自动提示写出后记录 delivered。宿主另行用 `feedback --json` 关联真实的 received、exposed 或 adopted 证据，不能根据写出成功推测这些结果。草稿入口为 `propose --json`。
+6. `feedback --json --replay` 把回放事件隔离标记，不进入真实采用计数。`feedback --preview --decision <id>` 预览脱敏 C48 反例；确认后用 `feedback --confirm --decision <id> --out <path>` 写出，文件独占创建且不覆盖已有路径。重复投递按仓库、来源、事件 ID 幂等；同键异值进入隔离冲突记录。详见 [feedback 说明](../../internal/feedback/README.md)。
 
 ## 采集文件
 

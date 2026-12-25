@@ -17,6 +17,9 @@
 - `PutFactHead` 只接受更大的 `sequence`；`InsertEvent` 按
   `(repo, source, event_id)` 幂等；`ReplaceRuleIndex` 在一个事务内替换一个
   repo / commit / parser version 的全部规则行。
+- `IngestFeedbackEvent` 在幂等键之外保存 payload digest、回放标记和同键异值冲突；
+  冲突事件写入 `event_conflict`，不覆盖原事件。`DecisionRecord.SnapshotFields`
+  保存 C48 导出所需的已验证快照字段。
 
 ## 本机信任配置
 
