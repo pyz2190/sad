@@ -2,7 +2,7 @@
 
 [五天里程碑](https://github.com/pyz2190/sad/milestone/1) · [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) · [进行中](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ain-progress) · [已阻塞](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ablocked%20sort%3Acreated-asc) · [已完成](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aclosed%20reason%3Acompleted) · [未完成的 P0](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Apriority%3Ap0%20sort%3Acreated-asc)
 
-本轮包含 [24 条用户故事](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3Astory%20sort%3Acreated-asc)和 2 项工程任务。每项都有独立 Issue，写明使用场景、前置条件、Given / When / Then 验收标准和交付证据。四个分工总单用于认领和交接，里程碑只统计子任务。
+本轮包含 [23 条用户故事](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3Astory%20sort%3Acreated-asc)和 2 项工程任务。每项都有独立 Issue，写明使用场景、前置条件、Given / When / Then 验收标准和交付证据。四个分工总单用于认领和交接，里程碑只统计子任务。
 
 ## 从自己的分工开始
 
@@ -11,7 +11,7 @@
 | [1 号 · 核心引擎与协议](https://github.com/pyz2190/sad/issues/1) | [本组 6 项](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3A1%E5%8F%B7-%E6%A0%B8%E5%BF%83%E4%B8%8E%E5%8D%8F%E8%AE%AE%20sort%3Acreated-asc) | [协议联审](https://github.com/pyz2190/sad/issues/5) | [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3A1%E5%8F%B7-%E6%A0%B8%E5%BF%83%E4%B8%8E%E5%8D%8F%E8%AE%AE%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) |
 | [2 号 · 存储、准入与反馈](https://github.com/pyz2190/sad/issues/2) | [本组 7 项](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3A2%E5%8F%B7-%E5%AD%98%E5%82%A8%E4%B8%8E%E5%8F%8D%E9%A6%88%20sort%3Acreated-asc) | [受信 Git](https://github.com/pyz2190/sad/issues/6)、[SQLite 并发](https://github.com/pyz2190/sad/issues/7) | [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3A2%E5%8F%B7-%E5%AD%98%E5%82%A8%E4%B8%8E%E5%8F%8D%E9%A6%88%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) |
 | [3 号 · 宿主适配](https://github.com/pyz2190/sad/issues/3) | [本组 5 项](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3A3%E5%8F%B7-%E5%AE%BF%E4%B8%BB%E9%80%82%E9%85%8D%20sort%3Acreated-asc) | [真实 DSH 探针](https://github.com/pyz2190/sad/issues/8) | [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3A3%E5%8F%B7-%E5%AE%BF%E4%B8%BB%E9%80%82%E9%85%8D%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) |
-| [4 号 · 评测与实验](https://github.com/pyz2190/sad/issues/4) | [本组 8 项](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3A4%E5%8F%B7-%E8%AF%84%E6%B5%8B%E4%B8%8E%E5%AE%9E%E9%AA%8C%20sort%3Acreated-asc) | [checkout 示例仓](https://github.com/pyz2190/sad/issues/9) | [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3A4%E5%8F%B7-%E8%AF%84%E6%B5%8B%E4%B8%8E%E5%AE%9E%E9%AA%8C%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) |
+| [4 号 · 评测与实验](https://github.com/pyz2190/sad/issues/4) | [本组 7 项](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20label%3A4%E5%8F%B7-%E8%AF%84%E6%B5%8B%E4%B8%8E%E5%AE%9E%E9%AA%8C%20sort%3Acreated-asc) | [checkout 示例仓](https://github.com/pyz2190/sad/issues/9) | [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3A4%E5%8F%B7-%E8%AF%84%E6%B5%8B%E4%B8%8E%E5%AE%9E%E9%AA%8C%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) |
 
 1. 先在分工总单认领角色，再选一项 `status:ready` 的子任务。查看 **Blocked by** 和已有 PR，确认没有人正在处理，再把自己设为 Assignee。没有权限时在子任务留言，由维护者指派。
 2. 按 [协作约定](../AGENTS.md) 从最新 `main` 开分支。用 Issue 内的独立预期验收。PR 正文用单独一行 `Closes #子任务编号` 关联已完成的子任务，附上版本、复现命令、结果、脱敏证据与未执行项。
@@ -23,12 +23,12 @@
 
 - 每项选择一个 `type:*` 和一个 `priority:*`，至少一个 `area:*`。P0 覆盖核心链路和必需验收，P1 为本轮扩展，P2 为兼容性和预留接口。开发日表示计划交付时间，实际开工条件见 GitHub 依赖。
 - [状态同步](../.github/workflows/backlog.yml)只管理 `backlog` 子任务的 `status:*` 标签。未分诊的 `status:triage` 由维护者核对范围、优先级和依赖后改为 `status:ready`。有未完成前置时为 `status:blocked`，取消关闭的前置仍算未完成。前置齐备后，无负责人为 `status:ready`，有负责人为 `status:in-progress`。关闭后移除状态标签。
-- 外部阻塞加 `hold:external`，在 Issue 写明解除条件。例如 [原型迁移](https://github.com/pyz2190/sad/issues/10) 需拿到授权原件并校验来源后再移除此标签。指派、取消指派、关闭、重开和外部阻塞变更会触发同步。修改依赖后可在 [Actions](https://github.com/pyz2190/sad/actions/workflows/backlog.yml) 手动运行。
+- 外部阻塞加 `hold:external`，在 Issue 写明解除条件。指派、取消指派、关闭、重开和外部阻塞变更会触发同步。修改依赖后可在 [Actions](https://github.com/pyz2190/sad/actions/workflows/backlog.yml) 手动运行。
 - 新需求使用[用户故事模板](https://github.com/pyz2190/sad/issues/new?template=story.yml)，单独确定归属、优先级和里程碑。对已有任务的补充记录在原 Issue。
 
 ## 五天交付清单
 
-下表保留计划与验收索引。最新负责人、依赖和进度见[实时 Backlog](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20sort%3Acreated-asc)。点击任务可查看完整验收条件。
+下表保留计划与验收索引。移出范围的用户故事不再列入，其他故事沿用原编号。最新负责人、依赖和进度见[实时 Backlog](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20sort%3Acreated-asc)。点击任务可查看完整验收条件。
 
 ### 第 1 天 · 确认接口与验证环境
 
@@ -39,7 +39,6 @@
 | [US-02 · 并发写本地记录时让宿主按时继续](https://github.com/pyz2190/sad/issues/7) | 2 号 | P0 | 可独立开始 | V1 / V6 |
 | [US-03 · 在真实 DSH 中验证失败采集和模型可见性](https://github.com/pyz2190/sad/issues/8) | 3 号 | P0 | 可独立开始 | IN-01 / V1 |
 | [US-04 · 从干净目录复现 checkout 支付故障](https://github.com/pyz2190/sad/issues/9) | 4 号 | P0 | 可独立开始 | EE-02 / V2 / V7 |
-| [US-05 · 核验旧原型并迁移独立匹配预期](https://github.com/pyz2190/sad/issues/10) | 4 号 | P0 | 授权原件 | AP-03 / EE-01 / V4 |
 
 ### 第 2 天 · 打通支付故障的端到端流程
 

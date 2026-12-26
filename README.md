@@ -12,7 +12,7 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 [可认领](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Aready%20no%3Aassignee%20sort%3Acreated-asc) · [进行中](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ain-progress) · [已阻塞](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aopen%20label%3Astatus%3Ablocked%20sort%3Acreated-asc) · [已完成](https://github.com/pyz2190/sad/issues?q=is%3Aissue%20label%3Abacklog%20is%3Aclosed%20reason%3Acompleted) · [五天里程碑](https://github.com/pyz2190/sad/milestone/1)
 
-本轮按 [24 条用户故事和 2 项工程任务](docs/backlog.md#五天交付清单) 跟踪。先[认领分工](#认领开发任务)，再从[本组可认领项](docs/backlog.md#从自己的分工开始)选取子任务。每项都列出前置依赖、Given / When / Then 验收标准和交付证据。
+本轮按 [23 条用户故事和 2 项工程任务](docs/backlog.md#五天交付清单) 跟踪。先[认领分工](#认领开发任务)，再从[本组可认领项](docs/backlog.md#从自己的分工开始)选取子任务。每项都列出前置依赖、Given / When / Then 验收标准和交付证据。
 
 ## 开发方案
 
@@ -33,11 +33,11 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 上午用两小时共同核对 [JSON v1 请求、响应和事件](contracts/v1/) 与 [Go 公共类型](internal/domain/)。1 号提交确认后的版本，其余三人同步后并行开发。
 
-- **1 号和 4 号**核对旧原型 114 组匹配用例与 17 项单测的来源和预期。4 号把用例整理进 `testdata/`，准备含坏提交、修补提交和固定测试的 `checkout` 仓库。在 `payment.retry` 之外再放 4～5 条规则，让普通检索也能召回看似相关的干扰项。
+- **1 号和 4 号**核对独立重建的 114 组匹配用例与 17 项重叠边界测试的预期。4 号把用例整理进 `testdata/`，准备含坏提交、修补提交和固定测试的 `checkout` 仓库。在 `payment.retry` 之外再放 4～5 条规则，让普通检索也能召回看似相关的干扰项。
 - **2 号**从受信分支固定提交读取规则，检查路径越界和符号链接。建好 `run`、`decision`、`fact_head`、`event`、`rule_index` 五张表并验证读写。
 - **3 号优先做真实 DSH 探针**。先用约 50 行 TypeScript 在 Cordis 中验证 `tools/result` 能取得失败输出、`agent/pre-step` 能启动本地进程、`agent.inject()` 的测试标记能在后续模型请求中看到。记录宿主版本和脱敏证据，再接[模拟 CLI](#插件联调)。
 
-**晚间交接**　目标是跑通 114 组匹配用例、演示 Git 和 SQLite 读写、让 DSH 调通模拟 CLI。原型文件未找到时，单列缺失项和已重建的测试范围。
+**晚间交接**　目标是跑通 114 组匹配用例、演示 Git 和 SQLite 读写、让 DSH 调通模拟 CLI。保留预期来源，避免重复计数。
 
 ### 第 2 天 · 打通支付故障的端到端流程
 
@@ -129,5 +129,5 @@ Get-Content -Raw -Encoding utf8 contracts/v1/prepare.request.json | node adapter
 
 ## 验收基线
 
-- [匹配测试](internal/matcher/matcher_test.go) 固定了三值真值表、支付边界与按设计维度重建的 108 组矩阵。矩阵预期为 1 真、15 未知、92 假。原型 114 组和 17 项单测的原文件尚未导入，两组数量有重叠。
-- [C48](testdata/payment/C48.jsonl) 覆盖 [payment_valid](testdata/payment/payment_valid.json) 中的字段。历史库为 PostgreSQL、当前库为 MySQL 时，交付结果必须为空且不含禁用正文。加上[五条独立扩展](.devcontext/cases/checkout.jsonl)和矩阵共 114 组，另有 17 项重叠边界断言。均按独立重建标记。
+- [匹配测试](internal/matcher/matcher_test.go) 固定了三值真值表、支付边界与按设计维度重建的 108 组矩阵。矩阵预期为 1 真、15 未知、92 假。
+- [C48](testdata/payment/C48.jsonl) 覆盖 [payment_valid](testdata/payment/payment_valid.json) 中的字段。历史库为 PostgreSQL、当前库为 MySQL 时，交付结果必须为空且不含禁用正文。加上[五条独立扩展](.devcontext/cases/checkout.jsonl)和矩阵共 114 组，另有 17 项重叠边界断言。验收采用[独立重建的预期](internal/evaluation/check_test.go)，不重复计数。

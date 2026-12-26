@@ -9,7 +9,7 @@
 |DC-01.3 经验审核与 Git 发布|P0|Value Gate、草稿队列、Git PR|V2、V3，编辑后重审，未发布不得推荐|[#48](https://github.com/pyz2190/sad/issues/48)|
 |DC-01.4 受信事实与适用性|P0|Context Builder、providers、Applicability Matcher|V4、V5，来源边界、独立序号、摘要和过期|[#52](https://github.com/pyz2190/sad/issues/52)|
 |DC-01.5 反馈及反例|P0|Feedback、app、宿主|V6，预测与交付分离，回放与真实分开，反例复核|[#49](https://github.com/pyz2190/sad/issues/49)|
-|DC-01.6 规则回归|P0|Evaluation Engine、受信 Git 工作流|V2、V3，固定预期，边界不生答案，修复需 L2|[#26](https://github.com/pyz2190/sad/issues/26)、[#10 原件](https://github.com/pyz2190/sad/issues/10)|
+|DC-01.6 规则回归|P0|Evaluation Engine、受信 Git 工作流|V2、V3，固定预期，边界不生答案，修复需 L2|[#26](https://github.com/pyz2190/sad/issues/26)、[独立回归预期](../internal/evaluation/check_test.go)|
 |DC-02.1 明确失效和单节点替换|P0|Context Policy、DSH|V1、V4，完整请求与原始审计记录同时核对|[#47](https://github.com/pyz2190/sad/issues/47)|
 |DC-02.2 压缩、重复失效、非失效负例|P0|DSH surface、降级通知|V1、V5，摘要、用户及其他插件消息不改，通知至多一次|[#47](https://github.com/pyz2190/sad/issues/47)|
 |DC-02.3 宿主兼容、接入与卸载|P0|adapters/dsh、codex、claude-code|V1，真实会话、工具链、回放分级|[#50](https://github.com/pyz2190/sad/issues/50)|
