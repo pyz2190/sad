@@ -1,6 +1,6 @@
 # Claude Code 事件映射
 
-参考 [Claude Code Hooks](https://code.claude.com/docs/en/hooks)，对照本机 CLI 2.1.205。已测试脱敏事件和实际 Hook 子进程。没有修改个人设置或调用在线模型。
+参考 [Claude Code Hooks](https://code.claude.com/docs/en/hooks)，对照本机 CLI 2.1.205。已测试脱敏事件、实际 Hook 子进程和[隔离实机会话](../dsh/README.md#codex-和-claude-code-实机会话)。通过临时配置注册 PostToolUseFailure，Bash 读取不存在的样例文件后，下一次模型请求中出现 payment.retry。未改个人配置，未调用在线模型。
 
 先按 [共用构建步骤](../dsh/README.md) 准备构建和外部配置。[注册示例](hooks.example.json) 只订阅 Bash 的 PostToolUseFailure。使用前将 node、脚本和配置改成受信绝对路径。
 

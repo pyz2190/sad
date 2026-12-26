@@ -10,7 +10,11 @@ import { installed } from './installed.mjs'
 
 const cli = process.env.DEVCONTEXT_TEST_CLI
 test(
-  'real checkout Git + SQLite + prepare, DSH and two executable Hook replays',
+  process.env.DEVCONTEXT_TEST_HOST
+    ? 'installed host + local protocol fixture'
+    : process.env.DEVCONTEXT_DSH_BIN
+      ? 'installed DSH + local classifier'
+      : 'real checkout Git + SQLite + prepare, DSH and two executable Hook replays',
   { skip: !cli && 'set DEVCONTEXT_TEST_CLI to the built executable' },
   async (t) => {
     const c = { ...config(t), cli }
@@ -125,6 +129,11 @@ test(
     if (process.env.DEVCONTEXT_DSH_BIN) {
       set(1, '')
       return installed(t, c)
+    }
+    if (process.env.DEVCONTEXT_TEST_HOST) {
+      set(1, 'postgres')
+      const { hosts } = await import('./hosts.mjs')
+      return hosts(t, c, process.env.DEVCONTEXT_TEST_HOST)
     }
     const dsh = await probe(t, c)
     assert.deepEqual(await dsh.step('read'), [])

@@ -1,0 +1,47 @@
+{
+  "platform": "Windows 11",
+  "node": "26.15.0",
+  "engine": "03bfce0add642f7897dd8dfd545beca9bfc9f690",
+  "transport": "isolated CLI with local scripted model endpoint; request inspection only",
+  "runs": [
+    {
+      "host": "codex",
+      "version": "codex-cli 0.135.0",
+      "records": [
+        {
+          "tool": "shell_command",
+          "hasResult": false,
+          "visible": false
+        },
+        {
+          "tool": "shell_command",
+          "hasResult": true,
+          "visible": false
+        },
+        {
+          "tool": "shell_command",
+          "hasResult": true,
+          "visible": true
+        }
+      ],
+      "code": 0
+    },
+    {
+      "host": "claude-code",
+      "version": "2.1.205 (Claude Code)",
+      "records": [
+        {
+          "tool": "Bash",
+          "hasResult": false,
+          "visible": false
+        },
+        {
+          "tool": "Bash",
+          "hasResult": true,
+          "visible": true
+        }
+      ],
+      "code": 0
+    }
+  ]
+}

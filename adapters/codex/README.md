@@ -1,6 +1,8 @@
 # Codex PostToolUse
 
-基于 [Codex Hooks](https://developers.openai.com/codex/hooks/) 的 Bash 事件实现。对照本机 CLI 0.135.0，覆盖事件回放和实际 Hook 子进程。尚未向真实 Codex 会话注册插件或验证模型可见性。
+基于 [Codex Hooks](https://developers.openai.com/codex/hooks/) 的 Bash 事件实现。Windows 上已使用独立安装的 Codex CLI 0.135.0 临时注册并检查完整模型请求。[复现与脱敏记录](../dsh/README.md#codex-和-claude-code-实机会话)。
+
+**版本限制**　这个安装版本直接运行失败的 PowerShell 读取命令后，下一次请求未出现建议。再读取带有故障标记的 CI 摘要，后续请求才出现 payment.retry。实际 Hook 的 tool_response 可以只有字符串。无法从它证明退出码，授权、故障身份和当前事实仍要由 CLI 核验。下面的非零退出样例证明事件映射行为，不能保证宿主会发出该事件。
 
 先按 [共用构建步骤](../dsh/README.md) 编译 `dist/hook.js`。把 [示例配置](../dsh/config.example.json) 复制到受信目录并修改路径。使用 [示例注册片段](hooks.example.json) 时将 node、脚本和配置替换成受信绝对路径。仅注册 PostToolUse。
 
