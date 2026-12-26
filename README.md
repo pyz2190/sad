@@ -4,7 +4,7 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 [Backlog](docs/backlog.md) · [开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
 
-**当前进度**　已提交 JSON v1 样例、Go 公共接口、三值匹配基线和插件测试进程。真实 CLI 目前只做输入校验，合法请求的响应中 `items` 为空数组。下文是五天开发计划，实际完成情况以各 Issue 的勾选项和实测记录为准。
+**当前进度**　CLI 已接通受信 Git、SQLite、现场采集、策略、草稿、反馈和规则变更检查。[复现与演示](experiments/README.md) · [八题配对实验和性能报告](experiments/results/report.md) · [DSH 与 Hook 接入](adapters/dsh/README.md)。下文保留原五天开发方案。
 
 ## Backlog
 
@@ -98,13 +98,20 @@ Get-Content -Raw -Encoding utf8 contracts/v1/prepare.request.json | .\bin\devcon
 
 macOS 或 Linux 下可直接运行 `go run ./cmd/devcontext prepare --json < contracts/v1/prepare.request.json`。
 
-当前版本只打通输入校验与没有受信规则集时的返回路径。合法请求会得到以下结果。
+未配置受信仓库时，样例请求会安全返回空结果。用 `python cmd/devcontext/replay.py bin/devcontext.exe` 可在临时仓库运行含真实决策的六步回放。
 
 ```json
 {"v":1,"request":"r7","epoch":8,"ruleset":"none","items":[]}
 ```
 
-`items: []` 只表示没有可交付建议。基础 CI 会检查格式、运行 `go vet` 和 Go 测试，并构建 CLI。受信分支检查及宿主实测由对应 Issue 跟踪。
+`items: []` 只表示没有可交付建议。基础 CI 检查 Go 代码，另有 Docker 隔离复现和默认分支的[只读规则检查](.github/workflows/devcontext.yml)。按维护者选择，检查只提供预览，未启用分支保护。
+
+在本仓库根目录运行以下命令即可只读复验当前提交。比较变更时，把 `--head` 换成候选的完整提交号。发布审查须用基准版本构建的 CLI。
+
+```powershell
+$sha = git rev-parse HEAD
+.\bin\devcontext.exe check --repo pyz2190/sad --base $sha --head $sha --color
+```
 
 ### 插件联调
 
@@ -119,4 +126,4 @@ Get-Content -Raw -Encoding utf8 contracts/v1/prepare.request.json | node adapter
 ## 验收基线
 
 - [匹配测试](internal/matcher/matcher_test.go) 固定了三值真值表、支付边界与按设计维度重建的 108 组矩阵。矩阵预期为 1 真、15 未知、92 假。原型 114 组和 17 项单测的原文件尚未导入，两组数量有重叠。
-- [C48](testdata/payment/C48.jsonl) 覆盖 [payment_valid](testdata/payment/payment_valid.json) 中的字段。历史库是 PostgreSQL，当前库是 MySQL 时必须弃权。当前只断言匹配与动作上限。接入交付链后还须检查正文中不出现禁止内容。
+- [C48](testdata/payment/C48.jsonl) 覆盖 [payment_valid](testdata/payment/payment_valid.json) 中的字段。历史库为 PostgreSQL、当前库为 MySQL 时，交付结果必须为空且不含禁用正文。加上[五条独立扩展](.devcontext/cases/checkout.jsonl)和矩阵共 114 组，另有 17 项重叠边界断言。均按独立重建标记。

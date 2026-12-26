@@ -1,0 +1,519 @@
+{
+  "os": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "threads": 32,
+  "git": "git version 2.43.0",
+  "go": "go version go1.22.2 linux/amd64",
+  "rules": 100,
+  "concurrency": 1,
+  "unit": "ms",
+  "stats": {
+    "cold": {
+      "n": 30,
+      "p50": 40.3065,
+      "p95": 51.187,
+      "max": 58.61,
+      "over300": 0,
+      "median_ms": {
+        "start": 3.8289999999999997,
+        "read": 26.5,
+        "compute": 6.9855,
+        "deliver": 2.791
+      }
+    },
+    "warm": {
+      "n": 30,
+      "p50": 32.198499999999996,
+      "p95": 44.09,
+      "max": 45.006,
+      "over300": 0,
+      "median_ms": {
+        "start": 3.5445,
+        "read": 20.442999999999998,
+        "compute": 5.339,
+        "deliver": 2.7315
+      }
+    }
+  },
+  "samples": [
+    {
+      "state": "cold",
+      "total": 48.964,
+      "start": 3.822,
+      "read": 33.332,
+      "compute": 9.011,
+      "deliver": 2.799
+    },
+    {
+      "state": "warm",
+      "total": 41.06,
+      "start": 3.695,
+      "read": 27.723,
+      "compute": 6.801,
+      "deliver": 2.841
+    },
+    {
+      "state": "cold",
+      "total": 47.382,
+      "start": 3.634,
+      "read": 33.794,
+      "compute": 7.415,
+      "deliver": 2.539
+    },
+    {
+      "state": "warm",
+      "total": 40.034,
+      "start": 3.513,
+      "read": 27.014,
+      "compute": 6.407,
+      "deliver": 3.1
+    },
+    {
+      "state": "cold",
+      "total": 49.885,
+      "start": 4.068,
+      "read": 34.284,
+      "compute": 8.257,
+      "deliver": 3.276
+    },
+    {
+      "state": "warm",
+      "total": 45.006,
+      "start": 3.805,
+      "read": 27.703,
+      "compute": 7.919,
+      "deliver": 5.579
+    },
+    {
+      "state": "cold",
+      "total": 51.187,
+      "start": 4.442,
+      "read": 36.556,
+      "compute": 7.218,
+      "deliver": 2.971
+    },
+    {
+      "state": "warm",
+      "total": 44.09,
+      "start": 3.482,
+      "read": 29.749,
+      "compute": 7.891,
+      "deliver": 2.968
+    },
+    {
+      "state": "cold",
+      "total": 45.954,
+      "start": 3.836,
+      "read": 32.25,
+      "compute": 6.766,
+      "deliver": 3.102
+    },
+    {
+      "state": "warm",
+      "total": 42.517,
+      "start": 3.458,
+      "read": 26.441,
+      "compute": 8.269,
+      "deliver": 4.349
+    },
+    {
+      "state": "cold",
+      "total": 58.61,
+      "start": 4.272,
+      "read": 35.616,
+      "compute": 12.142,
+      "deliver": 6.58
+    },
+    {
+      "state": "warm",
+      "total": 30.564,
+      "start": 3.641,
+      "read": 19.506,
+      "compute": 4.283,
+      "deliver": 3.134
+    },
+    {
+      "state": "cold",
+      "total": 41.904,
+      "start": 3.645,
+      "read": 26.852,
+      "compute": 8.179,
+      "deliver": 3.228
+    },
+    {
+      "state": "warm",
+      "total": 33.375,
+      "start": 4.902,
+      "read": 21.538,
+      "compute": 4.777,
+      "deliver": 2.158
+    },
+    {
+      "state": "cold",
+      "total": 36.991,
+      "start": 3.534,
+      "read": 25.729,
+      "compute": 4.899,
+      "deliver": 2.829
+    },
+    {
+      "state": "warm",
+      "total": 37.437,
+      "start": 3.775,
+      "read": 24.304,
+      "compute": 5.597,
+      "deliver": 3.761
+    },
+    {
+      "state": "cold",
+      "total": 42.837,
+      "start": 5.324,
+      "read": 27.517,
+      "compute": 7.447,
+      "deliver": 2.549
+    },
+    {
+      "state": "warm",
+      "total": 32.126,
+      "start": 4.354,
+      "read": 21.055,
+      "compute": 4.657,
+      "deliver": 2.06
+    },
+    {
+      "state": "cold",
+      "total": 40.864,
+      "start": 4.153,
+      "read": 27.728,
+      "compute": 6.2,
+      "deliver": 2.783
+    },
+    {
+      "state": "warm",
+      "total": 33.474,
+      "start": 3.646,
+      "read": 20.853,
+      "compute": 4.813,
+      "deliver": 4.162
+    },
+    {
+      "state": "cold",
+      "total": 40.298,
+      "start": 3.776,
+      "read": 26.479,
+      "compute": 7.345,
+      "deliver": 2.698
+    },
+    {
+      "state": "warm",
+      "total": 35.604,
+      "start": 3.576,
+      "read": 23.191,
+      "compute": 5.692,
+      "deliver": 3.145
+    },
+    {
+      "state": "cold",
+      "total": 40.315,
+      "start": 3.841,
+      "read": 28.4,
+      "compute": 5.79,
+      "deliver": 2.284
+    },
+    {
+      "state": "warm",
+      "total": 29.793,
+      "start": 3.698,
+      "read": 19.638,
+      "compute": 4.561,
+      "deliver": 1.896
+    },
+    {
+      "state": "cold",
+      "total": 39.312,
+      "start": 3.764,
+      "read": 26.521,
+      "compute": 6.569,
+      "deliver": 2.458
+    },
+    {
+      "state": "warm",
+      "total": 29.363,
+      "start": 3.419,
+      "read": 18.649,
+      "compute": 4.754,
+      "deliver": 2.541
+    },
+    {
+      "state": "cold",
+      "total": 37.681,
+      "start": 4.503,
+      "read": 24.425,
+      "compute": 6.446,
+      "deliver": 2.307
+    },
+    {
+      "state": "warm",
+      "total": 31.804,
+      "start": 3.898,
+      "read": 19.468,
+      "compute": 6.936,
+      "deliver": 1.502
+    },
+    {
+      "state": "cold",
+      "total": 34.638,
+      "start": 3.58,
+      "read": 22.394,
+      "compute": 6.326,
+      "deliver": 2.338
+    },
+    {
+      "state": "warm",
+      "total": 30.071,
+      "start": 3.501,
+      "read": 19.645,
+      "compute": 4.664,
+      "deliver": 2.261
+    },
+    {
+      "state": "cold",
+      "total": 38.137,
+      "start": 3.857,
+      "read": 24.715,
+      "compute": 6.728,
+      "deliver": 2.837
+    },
+    {
+      "state": "warm",
+      "total": 30.747,
+      "start": 3.593,
+      "read": 20.169,
+      "compute": 4.173,
+      "deliver": 2.812
+    },
+    {
+      "state": "cold",
+      "total": 43.7,
+      "start": 3.789,
+      "read": 28.083,
+      "compute": 9.822,
+      "deliver": 2.006
+    },
+    {
+      "state": "warm",
+      "total": 28.399,
+      "start": 3.463,
+      "read": 17.65,
+      "compute": 4.773,
+      "deliver": 2.513
+    },
+    {
+      "state": "cold",
+      "total": 37.719,
+      "start": 3.958,
+      "read": 26.041,
+      "compute": 4.756,
+      "deliver": 2.964
+    },
+    {
+      "state": "warm",
+      "total": 29.873,
+      "start": 3.288,
+      "read": 19.379,
+      "compute": 5.089,
+      "deliver": 2.117
+    },
+    {
+      "state": "cold",
+      "total": 37.379,
+      "start": 3.58,
+      "read": 25.512,
+      "compute": 6.33,
+      "deliver": 1.957
+    },
+    {
+      "state": "warm",
+      "total": 28.793,
+      "start": 3.359,
+      "read": 19.141,
+      "compute": 4.718,
+      "deliver": 1.575
+    },
+    {
+      "state": "cold",
+      "total": 36.197,
+      "start": 3.888,
+      "read": 24.124,
+      "compute": 6.13,
+      "deliver": 2.055
+    },
+    {
+      "state": "warm",
+      "total": 30.581,
+      "start": 3.278,
+      "read": 19.865,
+      "compute": 5.377,
+      "deliver": 2.061
+    },
+    {
+      "state": "cold",
+      "total": 37.031,
+      "start": 3.869,
+      "read": 25.023,
+      "compute": 6.172,
+      "deliver": 1.967
+    },
+    {
+      "state": "warm",
+      "total": 30.035,
+      "start": 3.434,
+      "read": 19.224,
+      "compute": 5.316,
+      "deliver": 2.061
+    },
+    {
+      "state": "cold",
+      "total": 44.371,
+      "start": 3.548,
+      "read": 22.194,
+      "compute": 15.169,
+      "deliver": 3.46
+    },
+    {
+      "state": "warm",
+      "total": 36.346,
+      "start": 4.211,
+      "read": 24.93,
+      "compute": 4.972,
+      "deliver": 2.233
+    },
+    {
+      "state": "cold",
+      "total": 38.086,
+      "start": 3.661,
+      "read": 25.399,
+      "compute": 6.086,
+      "deliver": 2.94
+    },
+    {
+      "state": "warm",
+      "total": 32.099,
+      "start": 3.779,
+      "read": 18.206,
+      "compute": 6.751,
+      "deliver": 3.363
+    },
+    {
+      "state": "cold",
+      "total": 38.032,
+      "start": 3.521,
+      "read": 25.425,
+      "compute": 6.281,
+      "deliver": 2.805
+    },
+    {
+      "state": "warm",
+      "total": 35.056,
+      "start": 3.326,
+      "read": 23.217,
+      "compute": 5.736,
+      "deliver": 2.777
+    },
+    {
+      "state": "cold",
+      "total": 42.104,
+      "start": 3.888,
+      "read": 28.359,
+      "compute": 7.611,
+      "deliver": 2.246
+    },
+    {
+      "state": "warm",
+      "total": 32.271,
+      "start": 3.501,
+      "read": 20.293,
+      "compute": 5.671,
+      "deliver": 2.806
+    },
+    {
+      "state": "cold",
+      "total": 42.4,
+      "start": 3.547,
+      "read": 28.893,
+      "compute": 7.43,
+      "deliver": 2.53
+    },
+    {
+      "state": "warm",
+      "total": 34.049,
+      "start": 3.777,
+      "read": 21.766,
+      "compute": 5.362,
+      "deliver": 3.144
+    },
+    {
+      "state": "cold",
+      "total": 39.597,
+      "start": 3.62,
+      "read": 24.471,
+      "compute": 8.323,
+      "deliver": 3.183
+    },
+    {
+      "state": "warm",
+      "total": 39.572,
+      "start": 3.687,
+      "read": 24.938,
+      "compute": 6.466,
+      "deliver": 4.481
+    },
+    {
+      "state": "cold",
+      "total": 43.531,
+      "start": 3.96,
+      "read": 29.115,
+      "compute": 7.205,
+      "deliver": 3.251
+    },
+    {
+      "state": "warm",
+      "total": 33.387,
+      "start": 3.488,
+      "read": 20.593,
+      "compute": 7.706,
+      "deliver": 1.6
+    },
+    {
+      "state": "cold",
+      "total": 34.66,
+      "start": 3.707,
+      "read": 22.554,
+      "compute": 6.393,
+      "deliver": 2.006
+    },
+    {
+      "state": "warm",
+      "total": 29.36,
+      "start": 3.237,
+      "read": 19.106,
+      "compute": 4.735,
+      "deliver": 2.282
+    },
+    {
+      "state": "cold",
+      "total": 38.528,
+      "start": 4.147,
+      "read": 23.606,
+      "compute": 7.699,
+      "deliver": 3.076
+    },
+    {
+      "state": "warm",
+      "total": 29.843,
+      "start": 3.407,
+      "read": 19.525,
+      "compute": 4.225,
+      "deliver": 2.686
+    }
+  ]
+}
