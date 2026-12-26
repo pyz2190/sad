@@ -1,0 +1,5 @@
+{"case":"cart","fixture":"payment_valid","given":{"path":"service/cart/charge.go"},"expected_action":"abstain"}
+{"case":"missing-current","fixture":"payment_valid","given":{"runtime.db_engine":""},"expected_action":"caution"}
+{"case":"unsafe","fixture":"payment_valid","given":{"retry_safe":"false"},"expected_action":"abstain"}
+{"case":"missing-proof","fixture":"payment_valid","given":{"retry_safe":""},"expected_action":"caution"}
+{"case":"debug","fixture":"payment_valid","given":{"stage":"debug"},"expected_action":"apply"}

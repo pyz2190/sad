@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/pyz2190/sad/internal/app"
 	"github.com/pyz2190/sad/internal/builder"
@@ -122,6 +123,7 @@ func openGate(ctx context.Context, home string, p *store.TrustPolicy) (*gate.Del
 }
 
 func prepare(ctx context.Context, home string, req domain.PrepareRequest, query bool, detail string, out io.Writer) error {
+	start := time.Now()
 	write := json.NewEncoder(out).Encode
 	empty := app.Empty(req)
 	if req.Mode == domain.Off {
@@ -157,6 +159,11 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 	}
 	defer g.State.Close()
 	engine := app.Engine{Gate: g, Provider: cfg.Observation, Source: cfg.Observation, Mode: mode, Budget: policy.DefaultBudget}
+	if os.Getenv("DEVCONTEXT_TIMING") == "1" {
+		marks := map[string]int64{}
+		engine.Mark = func(name string) { marks[name] = time.Since(start).Microseconds() }
+		defer func() { engine.Mark("end"); _ = json.NewEncoder(os.Stderr).Encode(marks) }()
+	}
 	if cfg.Collect {
 		if cfg.Observation != (builder.Local{}) {
 			return errors.New("ambiguous collection mode")
@@ -231,6 +238,9 @@ func allowDecision(ctx context.Context, g *gate.DeliveryGate, id string) bool {
 }
 
 func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "check" {
+		return check(ctx, args[1:], out, os.Stderr)
+	}
 	usage := errors.New("usage: devcontext init | doctor --host <host> | sync --repo <repo> | digest --repo <repo> --rule <id> --operation <op> --test <test> | prepare --json | query --json [--rule <id>] | propose --json | feedback --json [--replay] | feedback --preview --decision <id> | feedback --confirm --decision <id> --out <path>")
 	if len(args) == 0 {
 		return usage

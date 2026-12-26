@@ -104,6 +104,8 @@ type Engine struct {
 	Recall   domain.SemanticRecall
 	Budget   int
 	Recheck  func() bool
+	// Mark is an optional local timing observer. It receives no task data.
+	Mark func(string)
 }
 
 func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bool, detail string) (domain.PrepareResponse, error) {
@@ -123,6 +125,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		return empty, nil
 	}
 	db := e.Gate.State
+	if e.Mark != nil {
+		e.Mark("load")
+	}
 	set, err := e.Gate.Rules.Load(ctx, ref)
 	if err != nil {
 		return empty, err
@@ -166,6 +171,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	if err != nil || !fresh {
 		return empty, err
+	}
+	if e.Mark != nil {
+		e.Mark("compute")
 	}
 	common := builder.Build(scope, at, facts, "")
 	ids := policy.Expand(ctx, common, allowed, e.Recall)
@@ -225,6 +233,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		requested = append(requested, c)
 	}
 	selected := policy.Select(requested, e.Budget, seen)
+	if e.Mark != nil {
+		e.Mark("return")
+	}
 	if len(selected) == 0 {
 		return response, nil
 	}

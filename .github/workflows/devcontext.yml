@@ -1,0 +1,81 @@
+name: Trusted rule review
+
+# Only the base revision runs. Never check out, build or interpolate PR code.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  evaluate:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - name: Compare Git objects with base checker and base cases
+        env:
+          DEVCONTEXT_REVIEW_BINDING: ${{ vars.DEVCONTEXT_REVIEW_BINDING }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          go build -o "$RUNNER_TEMP/dc" ./cmd/devcontext
+          git fetch --no-tags --depth=1 origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          unset DEVCONTEXT_L2_BINDING
+          compare() {
+            "$RUNNER_TEMP/dc" check --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$HEAD_SHA" > "$RUNNER_TEMP/result.json"
+          }
+          if ! compare; then
+            jq -e '.L1 == "PASS" and .NeedsL2 and .L2 == "NOT_RUN"' "$RUNNER_TEMP/result.json"
+            # The pinned pair covers only the existing checkout lock scenario.
+            jq -e 'all(.Changes[]; .Rule == "payment.retry" and .Kind != "metadata_changed")' "$RUNNER_TEMP/result.json"
+            docker pull docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052
+            pwsh -NoProfile -File testdata/checkout/generate.ps1 -Target "$RUNNER_TEMP/sample"
+            pwsh -NoProfile -File testdata/checkout/l2/run-repro.ps1 -SampleRepo "$RUNNER_TEMP/sample" -RunRoot "$RUNNER_TEMP/l2"
+            export DEVCONTEXT_L2_BINDING="$(jq -er .Binding "$RUNNER_TEMP/result.json")"
+            compare
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rule-comparison
+          path: |
+            ${{ runner.temp }}/result.json
+            ${{ runner.temp }}/l2/*/summary.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: always()
+    needs: evaluate
+    permissions:
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Bind result to the actual candidate, never to the base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ needs.evaluate.result }}
+        run: |
+          state=failure
+          if [ "$RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state="$state" -f context=devcontext/trusted \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
