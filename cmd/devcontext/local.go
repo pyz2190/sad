@@ -127,12 +127,21 @@ func openGate(ctx context.Context, home string, p *store.TrustPolicy) (*gate.Del
 
 func prepare(ctx context.Context, home string, req domain.PrepareRequest, query bool, detail string, out io.Writer, history []string, control io.Writer) error {
 	start := time.Now()
+	var mark func(string)
+	if len(history) == 0 && os.Getenv("DEVCONTEXT_TIMING") == "1" {
+		marks := map[string]int64{}
+		mark = func(name string) { marks[name] = time.Since(start).Microseconds() }
+		defer func() { mark("closed"); _ = json.NewEncoder(os.Stderr).Encode(marks) }()
+	}
 	write := json.NewEncoder(out).Encode
 	empty := app.Empty(req)
 	if req.Mode == domain.Off {
 		return write(empty)
 	}
 	p, trust, err := localTrust(home)
+	if mark != nil {
+		mark("trust")
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return write(empty)
 	}
@@ -156,21 +165,24 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 	if mode == domain.Off {
 		return write(empty)
 	}
+	if mark != nil {
+		mark("config")
+	}
 	g, err := openGate(ctx, home, p)
 	if err != nil {
 		return err
 	}
 	defer g.State.Close()
+	if mark != nil {
+		mark("open")
+		defer mark("end")
+	}
 	engine := app.Engine{Gate: g, Provider: cfg.Observation, Source: cfg.Observation, Mode: mode, Budget: policy.DefaultBudget}
 	evaluated := map[string]domain.Decision{}
 	if len(history) > 0 {
 		engine.Evaluated = func(d domain.Decision) { evaluated[d.RuleDigest] = d }
 	}
-	if len(history) == 0 && os.Getenv("DEVCONTEXT_TIMING") == "1" {
-		marks := map[string]int64{}
-		engine.Mark = func(name string) { marks[name] = time.Since(start).Microseconds() }
-		defer func() { engine.Mark("end"); _ = json.NewEncoder(os.Stderr).Encode(marks) }()
-	}
+	engine.Mark = mark
 	if cfg.Collect {
 		if cfg.Observation != (builder.Local{}) {
 			return errors.New("ambiguous collection mode")
@@ -438,18 +450,7 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		if ref.SyncedAt.After(g.Clock.Now()) {
 			return errors.New("future sync")
 		}
-		set, err := g.Rules.Load(ctx, ref)
-		if err != nil {
-			return err
-		}
-		var paths []string
-		for _, r := range set.Rules {
-			paths = append(paths, r.Evidence...)
-		}
-		if err := g.Rules.VerifyEvidence(ctx, ref, paths); err != nil {
-			return err
-		}
-		summary, err := g.State.ActivateRules(ctx, ref, set, g.Clock.Now())
+		summary, err := g.Rules.SyncVerified(ctx, ref, g.Clock.Now())
 		if err != nil {
 			return err
 		}

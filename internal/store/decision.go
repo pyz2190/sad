@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/pyz2190/sad/internal/domain"
@@ -56,26 +58,21 @@ func (s *Store) insertDecisions(ctx context.Context, records []DecisionRecord, r
 		return nil
 	}
 	return s.writeTx(ctx, "insert_decision", "decision", func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, `
+		const insert = `
 			INSERT INTO decision (
 				id, run_id, rule_id, rule_digest, snapshot_digest, policy_version,
 				revision, mode, result, action, reason, missing_json,
-				evidence_refs_json, created_at, snapshot_fields_json,request_id,code_sha
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		var audit *sql.Stmt
-		if repo != "" {
-			audit, err = tx.PrepareContext(ctx, `INSERT INTO event(version,repo,source,event_id,decision_id,kind,occurred_at,evidence_ref,received_at)
- VALUES (1,?1,'engine','eligible-'||?2,?2,'eligible',?3,'',?3),(1,?1,'engine','retrieved-'||?2,?2,'retrieved',?3,'',?3)`)
-			if err != nil {
-				return err
-			}
-			defer audit.Close()
-		}
-		for _, record := range records {
+				evidence_refs_json, created_at, snapshot_fields_json, request_id, code_sha, snapshot_ref
+			) VALUES `
+		// Bound parameters per statement, including on older SQLite builds.
+		const chunk = 50
+		values := make([]any, 0, 18*min(len(records), chunk))
+		audit := make([]any, 0, 2*min(len(records), chunk)+1)
+		// One immutable owner per identical snapshot in this transaction.
+		// Never link across requests or rely on a caller-supplied digest alone.
+		type key struct{ run, digest string }
+		owners := make(map[key]DecisionRecord)
+		for i, record := range records {
 			if record.RunID == "" || record.Decision.ID == "" {
 				return errors.New("store: decision needs a run id and a decision id")
 			}
@@ -91,15 +88,27 @@ func (s *Store) insertDecisions(ctx context.Context, records []DecisionRecord, r
 			if err != nil {
 				return err
 			}
-			snapshotFields, err := encodeDecisionSnapshot(record.SnapshotFields)
-			if err != nil {
-				return err
+			var snapshotRef sql.NullString
+			var snapshotFields string
+			k := key{record.RunID, record.Decision.SnapshotDigest}
+			owner, known := owners[k]
+			if known && reflect.DeepEqual(owner.SnapshotFields, record.SnapshotFields) {
+				snapshotRef = sql.NullString{String: owner.Decision.ID, Valid: true}
+			} else {
+				snapshotFields, err = encodeDecisionSnapshot(record.SnapshotFields)
+				if err != nil {
+					return err
+				}
+				if k.digest != "" && len(record.SnapshotFields) > 0 {
+					owners[k] = record
+				}
 			}
 			if record.CreatedAt.IsZero() {
 				record.CreatedAt = s.now()
 			}
 
-			_, err = stmt.ExecContext(ctx, record.Decision.ID,
+			at := encodeTime(record.CreatedAt)
+			values = append(values, record.Decision.ID,
 				record.RunID,
 				record.Decision.RuleID,
 				record.Decision.RuleDigest,
@@ -112,20 +121,39 @@ func (s *Store) insertDecisions(ctx context.Context, records []DecisionRecord, r
 				record.Decision.Reason,
 				missing,
 				evidenceRefs,
-				encodeTime(record.CreatedAt),
+				at,
 				snapshotFields,
-				request, commit)
+				request, commit, snapshotRef)
+			audit = append(audit, record.Decision.ID, at)
+			if len(audit) < chunk*2 && i+1 < len(records) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, insert+placeholders(18, len(values)/18), values...); err != nil {
+				return err
+			}
+			values = values[:0]
+			if repo == "" {
+				audit = audit[:0]
+				continue
+			}
+			// Emit both events for every decision in the same transaction.
+			rows := placeholders(2, len(audit)/2)
+			_, err = tx.ExecContext(ctx, `WITH batch(id,at) AS (VALUES `+rows+`),
+				kinds(kind) AS (VALUES ('eligible'),('retrieved'))
+				INSERT INTO event(version,repo,source,event_id,decision_id,kind,occurred_at,evidence_ref,received_at)
+				SELECT 1,?,'engine',kind||'-'||id,id,kind,at,'',at FROM batch CROSS JOIN kinds`, append(audit, repo)...)
 			if err != nil {
 				return err
 			}
-			if audit != nil {
-				if _, err = audit.ExecContext(ctx, repo, record.Decision.ID, encodeTime(record.CreatedAt)); err != nil {
-					return err
-				}
-			}
+			audit = audit[:0]
 		}
 		return nil
 	})
+}
+
+func placeholders(width, count int) string {
+	row := "(" + strings.Repeat("?,", width-1) + "?)"
+	return strings.Repeat(row+",", count-1) + row
 }
 
 // GetDecision returns one decision or ErrNotFound.
@@ -142,8 +170,14 @@ func (s *Store) GetDecision(ctx context.Context, id string) (DecisionRecord, err
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, run_id, rule_id, rule_digest, snapshot_digest, policy_version,
 		       revision, mode, result, action, reason, missing_json,
-		       evidence_refs_json, created_at, snapshot_fields_json
-		FROM decision WHERE id = ?`, id).Scan(
+		       evidence_refs_json, created_at,
+		       CASE WHEN d.snapshot_ref IS NULL THEN d.snapshot_fields_json ELSE (
+		           SELECT p.snapshot_fields_json FROM decision AS p
+		           WHERE p.id=d.snapshot_ref AND p.snapshot_ref IS NULL
+		             AND p.run_id=d.run_id AND p.request_id=d.request_id
+		             AND p.snapshot_digest=d.snapshot_digest
+		       ) END
+		FROM decision AS d WHERE id = ?`, id).Scan(
 		&record.Decision.ID,
 		&record.RunID,
 		&record.Decision.RuleID,

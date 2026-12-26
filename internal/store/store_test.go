@@ -152,6 +152,19 @@ func TestConnectionsUseWALAndBusyTimeout(t *testing.T) {
 		if timeout != 50 {
 			t.Fatalf("conn %d busy_timeout = %d, want 50", i, timeout)
 		}
+		var fk, sync int
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+			t.Fatalf("conn %d foreign_keys = %d, want 1: %v", i, fk, err)
+		}
+		if SQLiteDriver == "devcontext-sqlite3" {
+			if err := conn.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&sync); err != nil || sync != 2 {
+				t.Fatalf("conn %d synchronous = %d, want FULL: %v", i, sync, err)
+			}
+			var pages int
+			if err := conn.QueryRowContext(ctx, "PRAGMA wal_autocheckpoint").Scan(&pages); err != nil || pages != 512 {
+				t.Fatalf("conn %d checkpoint pages = %d: %v", i, pages, err)
+			}
+		}
 	}
 	for _, conn := range conns {
 		if err := conn.Close(); err != nil {
@@ -567,6 +580,23 @@ func TestMigrationBusyLeavesNoPartialSchema(t *testing.T) {
 	}
 	if got := tableNames(t, waiter); len(got) != 12 {
 		t.Fatalf("tables after retry = %v, want twelve tables", got)
+	}
+}
+
+func TestRuleIndexWritesCompleteChunksAndTail(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newMigratedTest(t)
+	want := RuleIndex{RepoID: "checkout", Commit: "pin", ParserVersion: "v1", RulesetDigest: "set"}
+	for i := 0; i < 201; i++ {
+		id := fmt.Sprintf("rule.%03d", i)
+		want.Rules = append(want.Rules, RuleIndexEntry{RuleID: id, Revision: uint64(i + 1), RuleDigest: "digest-" + id, RuleJSON: fmt.Sprintf(`{"id":%q}`, id)})
+	}
+	if err := db.ReplaceRuleIndex(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := db.GetRuleIndex(ctx, "checkout", "pin", "v1")
+	if err != nil || !ok || got.RulesetDigest != "set" || !reflect.DeepEqual(got.Rules, want.Rules) {
+		t.Fatalf("index length %d, ok=%v, err=%v", len(got.Rules), ok, err)
 	}
 }
 

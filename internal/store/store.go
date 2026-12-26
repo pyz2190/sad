@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -38,14 +37,8 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("store: resolve database path: %w", err)
 	}
 
-	query := url.Values{}
-	query.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMS))
-	query.Add("_pragma", "foreign_keys(1)")
-	query.Add("_pragma", "journal_mode(WAL)")
-	query.Set("_txlock", "immediate")
-	dsn := abs + "?" + query.Encode()
-
-	db, err := sql.Open("sqlite", dsn)
+	dsn := abs + "?" + connectionOptions().Encode()
+	db, err := sql.Open(SQLiteDriver, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
 	}

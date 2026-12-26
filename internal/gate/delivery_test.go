@@ -137,7 +137,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 }
 
 func (f *deliveryFixture) rawExec(query string, args ...any) error {
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open(store.SQLiteDriver, f.dbPath)
 	if err != nil {
 		return err
 	}

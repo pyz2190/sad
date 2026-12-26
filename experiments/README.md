@@ -21,6 +21,24 @@ python experiments/benchmark.py bin/devcontext.exe bin/timing.json 30
 
 演示依次核对 Value Gate 草稿、阶段和提示变更、宿主复用、切库失效与 C48 导出和撤销。DSH 使用真正的 Cordis AgentLoop 和本地记录器，Codex 与 Claude Code 走可执行 Hook 回放。输入来自合成 checkout。确认命令输出中没有跳过的测试。演示录像单独保留在演示机，不上传公开仓库。
 
+## 复测 Windows 性能
+
+在安装了 MinGW-w64 GCC 的 Windows 机器上，用同一份代码构建两个版本。下列命令先交替调用它们读写同一个临时库，再对原生版本测量 120 次独立进程。记录 `go version`、`git --version`、`gcc --version` 和主机配置。
+
+```powershell
+$env:CGO_ENABLED = '0'
+go build -trimpath -ldflags="-s -w" -o bin/pure.exe ./cmd/devcontext
+$env:CGO_ENABLED = '1'
+go build -trimpath -ldflags="-s -w" -o bin/devcontext.exe ./cmd/devcontext
+python experiments/maintenance.py bin/devcontext.exe bin/pure.exe
+python experiments/performance.py bin/devcontext.exe bin/performance.json 30
+python experiments/verify_performance.py bin/performance.json
+```
+
+单仓并发 1，每次配置 100 条规则，分别实际召回 5 和 100 条。冷启动仅清空 rule_index，热启动验证 100 条索引已恢复。首轮和超时样本均保留。验收脚本从每组 30 条原始耗时重算第 29 小的值，任一组 p95 超过 150 ms 或任一请求超过 300 ms 均返回非零。宿主的 300 ms 超时取消另用 DSH 测试验证。
+
+同步时由 Git 检查根目录、受信分支、提交、规则路径和证据。若普通仓库的受信提交正是当前分支尖端，后续调用可直接核对目录归属、配置、分支和未打包的提交对象。冷索引从 Git 对象库读取规则正文并重验摘要。旧提交、打包引用、链接工作树或元数据变化等情况回到 Git 命令校验，耗时可能更高。交付前仍检查暂停、撤销、时效和依赖摘要。
+
 ## 规则审查与 CI
 
 `devcontext check --repo pyz2190/sad --base <完整提交号> --head <完整提交号> --color` 将 JSON 报告写入 stdout，逐行正文差异写入 stderr。不通过返回非零。检查目标为 checkout 的 payment.retry。基准决定读取示例清单或独立 checkout 的 .devcontext/rules.json，独立仓还需 testdata/payment 和 .devcontext/cases。工作树和 SQLite 不参与。114 组由 108 组独立矩阵、5 条扩展和 C48 组成，另有 17 项重叠单测。未取得旧压缩包，不能据此证明与旧版逐项等价。

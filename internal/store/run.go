@@ -24,6 +24,12 @@ const runColumns = `id, repo_id, task_id, attempt_id, base_revision, working_rev
 
 // PutRun inserts or updates a run. CreatedAt is preserved for an existing run.
 func (s *Store) PutRun(ctx context.Context, run Run) error {
+	return s.writeTx(ctx, "put_run", "run", func(tx *sql.Tx) error {
+		return s.putRun(ctx, tx, run)
+	})
+}
+
+func (s *Store) putRun(ctx context.Context, tx *sql.Tx, run Run) error {
 	if run.ID == "" {
 		return errors.New("store: run id is empty")
 	}
@@ -40,8 +46,7 @@ func (s *Store) PutRun(ctx context.Context, run Run) error {
 	if run.UpdatedAt.IsZero() {
 		run.UpdatedAt = run.CreatedAt
 	}
-	return s.writeTx(ctx, "put_run", "run", func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 			INSERT INTO run (`+runColumns+`)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
@@ -58,24 +63,23 @@ func (s *Store) PutRun(ctx context.Context, run Run) error {
 				test_id = excluded.test_id,
 				epoch = excluded.epoch,
 				updated_at = excluded.updated_at`,
-			run.ID,
-			run.Scope.RepoID,
-			run.Scope.TaskID,
-			run.Scope.AttemptID,
-			run.Scope.BaseRevision,
-			run.Scope.WorkingRevision,
-			run.Scope.FailureRevision,
-			run.Scope.RunID,
-			run.Scope.JobID,
-			run.Scope.JobAttempt,
-			run.Scope.OperationID,
-			run.Scope.TestID,
-			epoch,
-			encodeTime(run.CreatedAt),
-			encodeTime(run.UpdatedAt),
-		)
-		return err
-	})
+		run.ID,
+		run.Scope.RepoID,
+		run.Scope.TaskID,
+		run.Scope.AttemptID,
+		run.Scope.BaseRevision,
+		run.Scope.WorkingRevision,
+		run.Scope.FailureRevision,
+		run.Scope.RunID,
+		run.Scope.JobID,
+		run.Scope.JobAttempt,
+		run.Scope.OperationID,
+		run.Scope.TestID,
+		epoch,
+		encodeTime(run.CreatedAt),
+		encodeTime(run.UpdatedAt),
+	)
+	return err
 }
 
 // GetRun returns one run or ErrNotFound.

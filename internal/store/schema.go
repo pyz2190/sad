@@ -7,7 +7,7 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version written by Migrate.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 var migrations = []string{
 	schemaV1,
@@ -15,6 +15,7 @@ var migrations = []string{
 	schemaV3,
 	schemaV4,
 	schemaV5,
+	schemaV6,
 }
 
 const schemaV1 = `
@@ -199,6 +200,11 @@ CREATE TABLE export_head (
  repo TEXT NOT NULL, stream TEXT NOT NULL, sequence INTEGER NOT NULL,
  PRIMARY KEY(repo,stream)
 );
+`
+
+const schemaV6 = `
+ALTER TABLE repo_state ADD COLUMN git_anchor TEXT NOT NULL DEFAULT '';
+ALTER TABLE decision ADD COLUMN snapshot_ref TEXT REFERENCES decision(id);
 `
 
 // Migrate applies pending schema migrations in order. It is idempotent and

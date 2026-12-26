@@ -1,5 +1,6 @@
 """Black-box acceptance: isolated Git checkout, trusted inbox and real SQLite."""
 import datetime as dt
+from itertools import cycle
 import json
 import os
 from pathlib import Path
@@ -12,14 +13,16 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(exe, home):
+def run(exe, home, alternate=None):
+    # Optional second build exercises both drivers against the same state.
+    builds = cycle((exe, alternate or exe))
     repo = home / "checkout"
     shutil.copytree(ROOT / "testdata/checkout/fixture", repo)
     env = dict(os.environ, DEVCONTEXT_HOME=str(home), DEVCONTEXT_DEMO="",
                DEVCONTEXT_DEMO_NOW="", DEVCONTEXT_TIMING="")
 
     def call(args, data=None, fail=False, invalid=None):
-        p = subprocess.run([exe, *args.split()], cwd=repo, env=env,
+        p = subprocess.run([next(builds), *args.split()], cwd=repo, env=env,
                            input=json.dumps(data).encode(), capture_output=True, timeout=10)
         if bool(p.returncode) != fail:
             raise AssertionError((args, p.returncode, p.stderr[:250]))
@@ -182,4 +185,5 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("assertions must be enabled")
     with tempfile.TemporaryDirectory(prefix="dc-review-") as tmp:
-        run(Path(sys.argv[1]).resolve(strict=True), Path(tmp))
+        other = Path(sys.argv[2]).resolve(strict=True) if len(sys.argv) > 2 else None
+        run(Path(sys.argv[1]).resolve(strict=True), Path(tmp), other)

@@ -50,6 +50,12 @@ func (c *Collector) now() time.Time {
 // heads for runID. CI identity fields are copied into the returned Scope so
 // the caller can pass it to a snapshot builder.
 func (c *Collector) Collect(ctx context.Context, runID string, scope domain.Scope) (Collection, error) {
+	return c.CollectWithMarkers(ctx, runID, scope, nil)
+}
+
+// CollectWithMarkers commits the builder's trusted project and sequence
+// markers first in the same transaction as the run and provider observations.
+func (c *Collector) CollectWithMarkers(ctx context.Context, runID string, scope domain.Scope, markers []domain.Fact) (Collection, error) {
 	if c == nil || c.Store == nil {
 		return Collection{}, errors.New("providers: collector needs a store")
 	}
@@ -60,7 +66,7 @@ func (c *Collector) Collect(ctx context.Context, runID string, scope domain.Scop
 	}
 	now := c.now()
 	resolved := scope
-	var facts []domain.Fact
+	facts := append([]domain.Fact(nil), markers...)
 
 	if c.CI != nil {
 		observation, err := c.CI.Read()
@@ -102,20 +108,18 @@ func (c *Collector) Collect(ctx context.Context, runID string, scope domain.Scop
 		facts = append(facts, gitFacts...)
 	}
 
-	if err := c.Store.PutRun(ctx, store.Run{
+	if len(markers) != 0 && resolved != scope {
+		return Collection{}, errors.New("providers: changed marker scope")
+	}
+	results, err := c.Store.IngestFacts(ctx, store.Run{
 		ID: runID, Scope: resolved, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	}, facts)
+	if err != nil {
 		return Collection{}, err
 	}
-	outcomes := make([]FactOutcome, 0, len(facts))
-	for _, fact := range facts {
-		result, err := c.Store.IngestFactHead(ctx, store.FactHead{
-			RunID: runID, Fact: fact, UpdatedAt: now,
-		})
-		if err != nil {
-			return Collection{}, err
-		}
-		outcomes = append(outcomes, FactOutcome{Field: fact.Field, Stream: fact.Stream, Result: result})
+	outcomes := make([]FactOutcome, len(facts))
+	for i, fact := range facts {
+		outcomes[i] = FactOutcome{Field: fact.Field, Stream: fact.Stream, Result: results[i]}
 	}
 	loaded, err := c.Load(ctx, runID)
 	if err != nil {

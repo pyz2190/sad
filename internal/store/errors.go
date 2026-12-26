@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
-
-	"modernc.org/sqlite"
 )
 
 var (
@@ -60,11 +58,6 @@ func defaultDiagnostic(d Diagnostic) {
 		"code", d.Code,
 		"waited_ms", d.Waited.Milliseconds(),
 	)
-}
-
-func isSQLiteBusy(err error) bool {
-	var sqliteErr *sqlite.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqliteBusy
 }
 
 func (s *Store) classifyWriteError(operation, table string, started time.Time, err error) error {
