@@ -104,6 +104,8 @@ type Engine struct {
 	Recall   domain.SemanticRecall
 	Budget   int
 	Recheck  func() bool
+	// Mark is an optional local timing observer. It receives no task data.
+	Mark func(string)
 }
 
 func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bool, detail string) (domain.PrepareResponse, error) {
@@ -123,12 +125,18 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		return empty, nil
 	}
 	db := e.Gate.State
+	if e.Mark != nil {
+		e.Mark("load")
+	}
 	set, err := e.Gate.Rules.Load(ctx, ref)
 	if err != nil {
 		return empty, err
 	}
 	var allowed []domain.Rule
 	dependencies := map[string]string{}
+	// Identical watch lists share one read in this snapshot only. Each
+	// selected rule is still re-read immediately before delivery below.
+	watched := map[string]string{}
 	for _, r := range set.Rules {
 		if r.Project != ref.RepoID || !r.ExpiresAt.After(at) || len(r.Evidence) == 0 {
 			continue
@@ -141,7 +149,13 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 			continue
 		}
 		allowed = append(allowed, r)
-		dependencies[r.ID], _ = builder.DependencyDigest(ref.Root, o.Operation, o.Test, r.WatchPaths)
+		key := builder.Hash(r.WatchPaths)
+		digest, found := watched[key]
+		if !found {
+			digest, _ = builder.DependencyDigest(ref.Root, o.Operation, o.Test, r.WatchPaths)
+			watched[key] = digest
+		}
+		dependencies[r.ID] = digest
 	}
 	if len(allowed) == 0 {
 		return empty, nil
@@ -166,6 +180,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	if err != nil || !fresh {
 		return empty, err
+	}
+	if e.Mark != nil {
+		e.Mark("compute")
 	}
 	common := builder.Build(scope, at, facts, "")
 	ids := policy.Expand(ctx, common, allowed, e.Recall)
@@ -225,6 +242,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		requested = append(requested, c)
 	}
 	selected := policy.Select(requested, e.Budget, seen)
+	if e.Mark != nil {
+		e.Mark("return")
+	}
 	if len(selected) == 0 {
 		return response, nil
 	}

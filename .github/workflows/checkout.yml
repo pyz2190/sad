@@ -1,0 +1,45 @@
+name: Checkout reproduction
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - name: Smoke test the candidate checker without authority to publish
+        run: |
+          set -eu
+          commit=$(git rev-parse HEAD)
+          go run ./cmd/devcontext check --repo "$GITHUB_REPOSITORY" --base "$commit" --head "$commit" > /tmp/check.json
+          jq -e '.ProtectedCases >= 114 and .L1 == "PASS"' /tmp/check.json
+          go test ./internal/evaluation -run '^TestRevisionGate$' -v -count=1
+      - name: Reproduce fixed checkout pair in network-isolated containers
+        shell: pwsh
+        run: |
+          ./testdata/checkout/generate.ps1 -Target "$env:RUNNER_TEMP/sample"
+          docker pull docker.io/library/golang@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052
+          if ($LASTEXITCODE) { throw 'Cannot prepare pinned Linux image' }
+          ./testdata/checkout/l2/run-repro.ps1 -SampleRepo "$env:RUNNER_TEMP/sample" -RunRoot "$env:RUNNER_TEMP/l2"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkout-reproduction
+          path: |
+            /tmp/check.json
+            ${{ runner.temp }}/l2/*/summary.txt
+          retention-days: 14
