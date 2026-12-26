@@ -1,0 +1,125 @@
+{
+  "engine": "03bfce0add642f7897dd8dfd545beca9bfc9f690",
+  "node": "26.15.0",
+  "platform": "Windows 11",
+  "model": "Qwen2.5-Coder-1.5B-Instruct Q4_K_M",
+  "provider": "test loopback classifier (synthetic DevContext text only)",
+  "runs": [
+    {
+      "version": "0.3.0-rc.4",
+      "enabled": true,
+      "log": [
+        {
+          "phase": 0,
+          "total": 4,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "failure": true
+        },
+        {
+          "phase": 1,
+          "total": 1,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "phase": 1,
+          "total": 7,
+          "recall": [
+            "caution"
+          ],
+          "markers": 0,
+          "answer": "caution"
+        },
+        {
+          "phase": 2,
+          "total": 10,
+          "recall": [
+            "apply"
+          ],
+          "markers": 1,
+          "answer": "apply"
+        },
+        {
+          "phase": 3,
+          "total": 12,
+          "recall": [],
+          "markers": 2,
+          "answer": "apply"
+        }
+      ],
+      "counts": {
+        "Real": {
+          "delivered": 2,
+          "eligible": 15,
+          "exposed": 2,
+          "invalidated": 2,
+          "received": 2,
+          "retrieved": 15
+        },
+        "Replay": {},
+        "Conflicts": 0
+      }
+    },
+    {
+      "version": "0.3.0-rc.4",
+      "enabled": false,
+      "log": [
+        {
+          "phase": 0,
+          "total": 4,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "failure": true
+        },
+        {
+          "phase": 1,
+          "total": 1,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "phase": 1,
+          "total": 6,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "phase": 2,
+          "total": 8,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        },
+        {
+          "phase": 3,
+          "total": 10,
+          "recall": [],
+          "markers": 0,
+          "answer": "apply"
+        }
+      ],
+      "counts": {
+        "Real": {
+          "delivered": 2,
+          "eligible": 15,
+          "exposed": 2,
+          "invalidated": 2,
+          "received": 2,
+          "retrieved": 15
+        },
+        "Replay": {},
+        "Conflicts": 0
+      }
+    }
+  ]
+}
