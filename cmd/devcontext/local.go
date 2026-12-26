@@ -67,6 +67,9 @@ func readLocal(path string) ([]byte, error) {
 }
 
 func strict(raw []byte, dst any) error {
+	if !json.Valid(raw) || gate.CheckDuplicateKeys(raw) != nil {
+		return errors.New("invalid JSON")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
@@ -122,7 +125,7 @@ func openGate(ctx context.Context, home string, p *store.TrustPolicy) (*gate.Del
 	return gate.NewDeliveryGate(p, store.NewGitRuleStore(p, store.WithRuleCache(db)), db, clock), nil
 }
 
-func prepare(ctx context.Context, home string, req domain.PrepareRequest, query bool, detail string, out io.Writer) error {
+func prepare(ctx context.Context, home string, req domain.PrepareRequest, query bool, detail string, out io.Writer, history []string, control io.Writer) error {
 	start := time.Now()
 	write := json.NewEncoder(out).Encode
 	empty := app.Empty(req)
@@ -159,7 +162,11 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 	}
 	defer g.State.Close()
 	engine := app.Engine{Gate: g, Provider: cfg.Observation, Source: cfg.Observation, Mode: mode, Budget: policy.DefaultBudget}
-	if os.Getenv("DEVCONTEXT_TIMING") == "1" {
+	evaluated := map[string]domain.Decision{}
+	if len(history) > 0 {
+		engine.Evaluated = func(d domain.Decision) { evaluated[d.RuleDigest] = d }
+	}
+	if len(history) == 0 && os.Getenv("DEVCONTEXT_TIMING") == "1" {
 		marks := map[string]int64{}
 		engine.Mark = func(name string) { marks[name] = time.Since(start).Microseconds() }
 		defer func() { engine.Mark("end"); _ = json.NewEncoder(os.Stderr).Encode(marks) }()
@@ -170,6 +177,11 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 		}
 		scene, err := builder.ReadScene(home)
 		if errors.Is(err, os.ErrNotExist) {
+			if len(history) > 0 {
+				if err := historyReceipt(ctx, g, req, history, nil, empty, control); err != nil {
+					return err
+				}
+			}
 			return write(empty)
 		}
 		if err != nil {
@@ -196,6 +208,11 @@ func prepare(ctx context.Context, home string, req domain.PrepareRequest, query 
 	response, err := engine.Prepare(ctx, req, query, detail)
 	if err != nil {
 		return err
+	}
+	if len(history) > 0 && engine.Recheck() {
+		if err := historyReceipt(ctx, g, req, history, evaluated, response, control); err != nil {
+			return err
+		}
 	}
 	err = write(response)
 	if !query {
@@ -241,7 +258,7 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if len(args) > 0 && args[0] == "check" {
 		return check(ctx, args[1:], out, os.Stderr)
 	}
-	usage := errors.New("usage: devcontext init | doctor --host <host> | sync --repo <repo> | digest --repo <repo> --rule <id> --operation <op> --test <test> | prepare --json | query --json [--rule <id>] | propose --json | feedback --json [--replay] | feedback --preview --decision <id> | feedback --confirm --decision <id> --out <path>")
+	usage := errors.New("usage: devcontext init | doctor --host <host> | sync|pause|resume --repo <repo> | draft <action> --repo <repo> | collect ci|workspace|proof --repo <repo> | audit summary|trace|record|queue --repo <repo> | digest --repo <repo> --rule <id> --operation <op> --test <test> | prepare --json | query --json [--rule <id>] | propose --json | feedback --json [--replay] | feedback --preview --decision <id> | feedback --confirm --decision <id> --out <path>")
 	if len(args) == 0 {
 		return usage
 	}
@@ -252,6 +269,14 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	write := json.NewEncoder(out).Encode
 	if args[0] == "prepare" || args[0] == "query" {
 		query := args[0] == "query"
+		var history []string
+		if !query && len(args) == 4 && args[2] == "--history" {
+			history, err = parseHistory(args[3])
+			if err != nil {
+				return err
+			}
+			args = args[:2]
+		}
 		detail := ""
 		if query && len(args) == 4 && args[2] == "--rule" && args[3] != "" {
 			detail = args[3]
@@ -264,7 +289,10 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		if err != nil {
 			return err
 		}
-		err = prepare(ctx, home, req, query, detail, out)
+		if len(history) > 0 && req.Host != domain.HostDSH {
+			return usage
+		}
+		err = prepare(ctx, home, req, query, detail, out, history, os.Stderr)
 		if err != nil {
 			return errors.New("prepare unavailable: check local configuration, trust and database")
 		}
@@ -326,7 +354,7 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		}
 		return write(result)
 	}
-	if args[0] != "sync" && args[0] != "digest" && args[0] != "propose" && args[0] != "feedback" {
+	if args[0] != "collect" && args[0] != "draft" && args[0] != "audit" && args[0] != "pause" && args[0] != "resume" && args[0] != "sync" && args[0] != "digest" && args[0] != "propose" && args[0] != "feedback" {
 		return usage
 	}
 	p, _, err := localTrust(home)
@@ -342,6 +370,14 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		return errors.New("decision unavailable")
 	}
 	defer g.State.Close()
+	switch args[0] {
+	case "draft":
+		return draftCommand(ctx, home, g, args[1:], in, out)
+	case "audit":
+		return auditCommand(ctx, g, args[1:], out)
+	case "collect":
+		return collectCommand(ctx, home, g, args[1:], out)
+	}
 	if args[0] == "feedback" {
 		switch {
 		case len(args) == 2 && args[1] == "--json":
@@ -388,6 +424,16 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if !ok || !inRepo(ref) {
 		return errors.New("not authorized")
 	}
+	if (args[0] == "pause" || args[0] == "resume") && len(args) == 3 {
+		paused := args[0] == "pause"
+		if err := g.State.SetPaused(ctx, ref.RepoID, paused); err != nil {
+			return err
+		}
+		if err := notifyDeliveryChange(home); err != nil {
+			return err
+		}
+		return write(map[string]any{"repo": ref.RepoID, "paused": paused})
+	}
 	if args[0] == "sync" && len(args) == 3 {
 		if ref.SyncedAt.After(g.Clock.Now()) {
 			return errors.New("future sync")
@@ -405,6 +451,9 @@ func execute(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 		}
 		summary, err := g.State.ActivateRules(ctx, ref, set, g.Clock.Now())
 		if err != nil {
+			return err
+		}
+		if err := notifyDeliveryChange(home); err != nil {
 			return err
 		}
 		return write(summary)
@@ -433,6 +482,12 @@ func recordFeedback(ctx context.Context, g *gate.DeliveryGate, in io.Reader, out
 	event, err := app.DecodeFeedback(in)
 	if err != nil {
 		return err
+	}
+	if event.Kind == domain.Adopted && !replay {
+		ref, ok := g.Policy.Ref(event.Repo)
+		if !ok || event.EvidenceRef == "" || !allowDecision(ctx, g, event.DecisionID) || g.Rules.VerifyEvidence(ctx, ref, []string{event.EvidenceRef}) != nil {
+			return errors.New("verified adoption evidence required")
+		}
 	}
 	result, err := app.RecordFeedback(ctx, app.FeedbackDeps{Gate: g, InRepo: inRepo}, event, replay)
 	if err != nil {

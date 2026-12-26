@@ -56,6 +56,23 @@ func TestVerifyAnchorTipAndAncestry(t *testing.T) {
 	check(other, false)
 }
 
+func TestPinnedRuleReadsIgnoreReplacementRefsAndGitEnvironment(t *testing.T) {
+	repo, pin := newRulesRepo(t, "PINNED")
+	repo.write(RulesManifestPath, validRulesManifest("REPLACEMENT"))
+	replacement := repo.commit("replacement")
+	repo.git("replace", pin, replacement)
+	policy := writeTrustPolicy(t, filepath.Join(t.TempDir(), "trust.json"), trustedRepo("checkout", repo, pin))
+	ref, _ := policy.Ref("checkout")
+	t.Setenv("GIT_DIR", t.TempDir())
+	set, err := NewGitRuleStore(policy).Load(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hint := findRule(t, set, "payment.retry").Hint; hint != "PINNED" {
+		t.Fatalf("hint=%s", hint)
+	}
+}
+
 func TestGitRuleStoreLoadsPinnedCommitNotBranchOrWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo, trusted := newRulesRepo(t, "TRUSTED-HINT")

@@ -78,8 +78,8 @@ func TestMigrateCreatesSchemaAndIsIdempotent(t *testing.T) {
 	s, _ := newMigratedTest(t)
 
 	want := []string{
-		"decision", "draft", "event", "event_conflict", "fact_head", "proposal_gate",
-		"repo_state", "rule_index", "rule_state", "run",
+		"decision", "draft", "event", "event_conflict", "export_head", "fact_head", "proposal_gate",
+		"repo_state", "review_log", "rule_index", "rule_state", "run",
 	}
 	if got := tableNames(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables = %v, want %v", got, want)
@@ -96,6 +96,30 @@ func TestMigrateCreatesSchemaAndIsIdempotent(t *testing.T) {
 	}
 	if got := tableNames(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables after second Migrate = %v, want %v", got, want)
+	}
+}
+
+func TestExportSequenceRollbackAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newMigratedTest(t)
+	var got uint64
+	publish := func(value uint64) error { got = value; return nil }
+	for _, stream := range []string{"ci", "workspace", "proof"} {
+		if err := s.ExportObservation(ctx, "a", stream, 0, 0, publish); err != nil || got != 1 {
+			t.Fatalf("%s %d %v", stream, got, err)
+		}
+	}
+	if err := s.ExportObservation(ctx, "a", "ci", 0, 1, publish); err == nil {
+		t.Fatal("accepted stale sequence")
+	}
+	if err := s.ExportObservation(ctx, "a", "ci", 0, 7, func(uint64) error { return errors.New("publish failed") }); err == nil {
+		t.Fatal("expected rollback")
+	}
+	if err := s.ExportObservation(ctx, "a", "ci", 0, 7, publish); err != nil || got != 7 {
+		t.Fatalf("retry %d %v", got, err)
+	}
+	if err := s.ExportObservation(ctx, "a", "workspace", 9, 0, publish); err != nil || got != 10 {
+		t.Fatalf("file ahead %d %v", got, err)
 	}
 }
 
@@ -541,8 +565,8 @@ func TestMigrationBusyLeavesNoPartialSchema(t *testing.T) {
 	if err := waiter.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate after release: %v", err)
 	}
-	if got := tableNames(t, waiter); len(got) != 10 {
-		t.Fatalf("tables after retry = %v, want ten tables", got)
+	if got := tableNames(t, waiter); len(got) != 12 {
+		t.Fatalf("tables after retry = %v, want twelve tables", got)
 	}
 }
 

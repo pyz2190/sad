@@ -63,12 +63,17 @@ func (s *Store) ReplaceRuleIndex(ctx context.Context, index RuleIndex) error {
 			index.RepoID, index.Commit, index.ParserVersion); err != nil {
 			return err
 		}
-		for i, entry := range index.Rules {
-			if _, err := tx.ExecContext(ctx, `
+		stmt, err := tx.PrepareContext(ctx, `
 				INSERT INTO rule_index (
 					repo_id, commit_sha, parser_version, rule_id, ruleset_digest,
 					revision, rule_digest, rule_json, indexed_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for i, entry := range index.Rules {
+			if _, err := stmt.ExecContext(ctx,
 				index.RepoID,
 				index.Commit,
 				index.ParserVersion,
