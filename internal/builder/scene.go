@@ -114,14 +114,15 @@ func (s *Scene) Collect(ctx context.Context, db *store.Store, run string, scope 
 			break
 		}
 	}
-	result, err := c.Collect(ctx, run, scope)
+	project := domain.Fact{Scope: scope, Class: domain.Project, Field: "project", Stream: "git", Sequence: 1, Value: ref.RepoID, EvidenceRef: ref.Commit, OccurredAt: ref.SyncedAt, ReceivedAt: ref.SyncedAt}
+	markers := append(s.stamps(), project)
+	result, err := c.CollectWithMarkers(ctx, run, scope, markers)
 	if err != nil || result.Scope != scope {
 		return nil, false, err
 	}
-	for _, f := range s.stamps() {
-		status, err := db.IngestFactHead(ctx, store.FactHead{RunID: run, Fact: f, UpdatedAt: at})
-		if err != nil || status == store.FactStale || status == store.FactConflict {
-			return nil, false, err
+	for _, outcome := range result.Outcomes[:len(markers)] {
+		if outcome.Result == store.FactStale || outcome.Result == store.FactConflict {
+			return nil, false, nil
 		}
 	}
 	if ok, err := s.Current(ctx, db, run); err != nil || !ok {
@@ -129,11 +130,6 @@ func (s *Scene) Collect(ctx context.Context, db *store.Store, run string, scope 
 	}
 	if s.ci.Withdrawn || s.workspace.Withdrawn {
 		return nil, false, nil
-	}
-	project := domain.Fact{Scope: scope, Class: domain.Project, Field: "project", Stream: "git", Sequence: 1, Value: ref.RepoID, EvidenceRef: ref.Commit, OccurredAt: ref.SyncedAt, ReceivedAt: ref.SyncedAt}
-	status, err := db.IngestFactHead(ctx, store.FactHead{RunID: run, Fact: project, UpdatedAt: at})
-	if err != nil || status == store.FactConflict || status == store.FactStale {
-		return nil, false, err
 	}
 	facts := []domain.Fact{project}
 	seq := map[string]uint64{"ci": s.ci.Sequence, "workspace": s.workspace.Sequence, "runtime": s.workspace.Sequence, "proof": s.proof.Sequence}

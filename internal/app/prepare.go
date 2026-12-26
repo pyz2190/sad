@@ -130,13 +130,19 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	if e.Mark != nil {
 		e.Mark("load")
 	}
-	set, err := e.Gate.Rules.Load(ctx, ref)
+	set, err := e.Gate.Rules.LoadActive(ctx, ref)
 	if err != nil {
 		return empty, err
+	}
+	if e.Mark != nil {
+		e.Mark("rules")
 	}
 	active, err := e.Gate.Candidates(ctx, ref, set)
 	if err != nil {
 		return empty, err
+	}
+	if e.Mark != nil {
+		e.Mark("active")
 	}
 	var allowed []domain.Rule
 	dependencies := map[string]string{}
@@ -158,6 +164,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 			watched[key] = digest
 		}
 		dependencies[r.ID] = digest
+	}
+	if e.Mark != nil {
+		e.Mark("watched")
 	}
 	if len(allowed) == 0 {
 		return empty, nil
@@ -188,7 +197,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	common := builder.Build(scope, at, facts, "")
 	ids := policy.Expand(ctx, common, allowed, e.Recall)
-	var candidates []policy.Candidate
+	candidates := make([]policy.Candidate, 0, len(ids))
+	// Only the dependency digest varies between rules within this request.
+	// Share immutable snapshots but never reuse a proof across digests.
 	snapshots := map[string]domain.Snapshot{}
 	seen := map[string]bool{}
 	generations := map[string]uint64{}
@@ -198,13 +209,20 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		if !ids[rule.ID] && detail != rule.ID {
 			continue
 		}
-		s := builder.Build(scope, at, facts, dependencies[rule.ID])
-		snapshots[rule.ID] = s
+		dep := dependencies[rule.ID]
+		s, exists := snapshots[dep]
+		if !exists {
+			s = builder.Build(scope, at, facts, dep)
+			snapshots[dep] = s
+		}
 		candidates = append(candidates, policy.Evaluate(rule, s, mode))
 	}
+	if e.Mark != nil {
+		e.Mark("match")
+	}
 	policy.ResolveConflicts(candidates)
-	var requested []policy.Candidate
-	var batch []store.DecisionRecord
+	requested := make([]policy.Candidate, 0, len(candidates))
+	batch := make([]store.DecisionRecord, 0, len(candidates))
 	var deliveries map[string]store.FactHead
 	if !query {
 		deliveries, err = db.DeliveryHeads(ctx, run, scope)
@@ -213,20 +231,27 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		}
 	}
 	var invalid []store.FactHead
+	// Keep each request's decision and event index inserts close together
+	// in SQLite. Use a random two-byte prefix and 112 fresh bits per ID.
+	nonces := make([]byte, 2+14*len(candidates))
+	if _, err := rand.Read(nonces); err != nil {
+		return empty, err
+	}
+	var nonce [16]byte
+	copy(nonce[:2], nonces[:2])
+	nonces = nonces[2:]
 	for _, c := range candidates {
 		rule := c.Rule
 		if detail != "" && detail != rule.ID {
 			continue
 		}
-		var nonce [16]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return empty, err
-		}
+		copy(nonce[2:], nonces[:14])
 		c.Decision.ID = hex.EncodeToString(nonce[:])
+		nonces = nonces[14:]
 		c.Item.DecisionID = c.Decision.ID
 		batch = append(batch, store.DecisionRecord{
 			Decision: c.Decision, RunID: run, CreatedAt: at,
-			SnapshotFields: snapshots[rule.ID].Fields,
+			SnapshotFields: snapshots[dependencies[rule.ID]].Fields,
 		})
 		if !query {
 			prev, delivered := deliveries["delivery/"+rule.ID]
@@ -244,6 +269,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 			}
 		}
 		requested = append(requested, c)
+	}
+	if e.Mark != nil {
+		e.Mark("decide")
 	}
 	if err := db.RecordCandidates(ctx, batch, req.Repo, req.Request, scope.BaseRevision); err != nil {
 		return empty, err

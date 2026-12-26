@@ -107,6 +107,10 @@ func (s *Store) GetRepoState(ctx context.Context, repoID string) (RepoState, err
 // longer in the set become revoked, and an already revoked revision cannot be
 // reactivated. Any error rolls the whole switch back.
 func (s *Store) ActivateRules(ctx context.Context, ref domain.TrustedRef, set domain.RuleSet, now time.Time) (ActivationSummary, error) {
+	return s.activateRules(ctx, ref, set, now, "")
+}
+
+func (s *Store) activateRules(ctx context.Context, ref domain.TrustedRef, set domain.RuleSet, now time.Time, anchor string) (ActivationSummary, error) {
 	if ref.RepoID == "" || ref.Commit == "" || ref.SyncedAt.IsZero() {
 		return ActivationSummary{}, errors.New("store: activation needs repo, commit and synced_at")
 	}
@@ -210,14 +214,15 @@ func (s *Store) ActivateRules(ctx context.Context, ref domain.TrustedRef, set do
 
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO repo_state (
-				repo_id, paused, active_commit, ruleset_digest, synced_at, updated_at
-			) VALUES (?, 0, ?, ?, ?, ?)
+				repo_id, paused, active_commit, ruleset_digest, synced_at, updated_at, git_anchor
+			) VALUES (?, 0, ?, ?, ?, ?, ?)
 			ON CONFLICT(repo_id) DO UPDATE SET
 				active_commit = excluded.active_commit,
 				ruleset_digest = excluded.ruleset_digest,
+				git_anchor = excluded.git_anchor,
 				synced_at = excluded.synced_at,
 				updated_at = excluded.updated_at`,
-			ref.RepoID, ref.Commit, set.Digest, encodeTime(ref.SyncedAt), encodeTime(now)); err != nil {
+			ref.RepoID, ref.Commit, set.Digest, encodeTime(ref.SyncedAt), encodeTime(now), anchor); err != nil {
 			return err
 		}
 		summary = ActivationSummary{Active: len(set.Rules), Revoked: revokedCount}

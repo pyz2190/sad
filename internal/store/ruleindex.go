@@ -63,29 +63,25 @@ func (s *Store) ReplaceRuleIndex(ctx context.Context, index RuleIndex) error {
 			index.RepoID, index.Commit, index.ParserVersion); err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `
-				INSERT INTO rule_index (
-					repo_id, commit_sha, parser_version, rule_id, ruleset_digest,
-					revision, rule_digest, rule_json, indexed_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
+		// Bind the repository, pin, parser, digest and timestamp once per
+		// chunk. The SQL text depends only on the bounded row count.
+		const chunk = 100
+		values := make([]any, 0, 4*min(len(index.Rules), chunk)+5)
+		at := encodeTime(index.IndexedAt)
 		for i, entry := range index.Rules {
-			if _, err := stmt.ExecContext(ctx,
-				index.RepoID,
-				index.Commit,
-				index.ParserVersion,
-				entry.RuleID,
-				index.RulesetDigest,
-				revisions[i],
-				entry.RuleDigest,
-				entry.RuleJSON,
-				encodeTime(index.IndexedAt),
-			); err != nil {
+			values = append(values, entry.RuleID, revisions[i], entry.RuleDigest, entry.RuleJSON)
+			if len(values) < 4*chunk && i+1 < len(index.Rules) {
+				continue
+			}
+			rows := placeholders(4, len(values)/4)
+			values = append(values, index.RepoID, index.Commit, index.ParserVersion, index.RulesetDigest, at)
+			if _, err := tx.ExecContext(ctx, `WITH batch(id, rev, digest, body) AS (VALUES `+rows+`)
+				INSERT INTO rule_index (repo_id,commit_sha,parser_version,rule_id,ruleset_digest,
+					revision,rule_digest,rule_json,indexed_at)
+				SELECT ?,?,?,id,?,rev,digest,body,? FROM batch`, values...); err != nil {
 				return err
 			}
+			values = values[:0]
 		}
 		return nil
 	})

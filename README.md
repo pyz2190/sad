@@ -89,16 +89,18 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 ## 快速验证
 
-使用 Go 1.22 或更高版本。基础引擎只依赖标准库。Windows PowerShell 下运行以下命令。
+使用 Go 1.22 或更高版本和 Git。Windows 发布构建建议安装 MinGW-w64 GCC，将其加入 PATH，确认 `go env CGO_ENABLED` 输出 `1`，以启用原生 SQLite。没有 C 编译器时设置 `$env:CGO_ENABLED = '0'`，仍可使用纯 Go 驱动。两种构建共享数据库格式。[性能复测步骤](experiments/README.md#复测-windows-性能)。
 
 ```powershell
 go test ./...
 go vet ./...
-go build -o bin/devcontext.exe ./cmd/devcontext
+go build -trimpath -ldflags="-s -w" -o bin/devcontext.exe ./cmd/devcontext
 Get-Content -Raw -Encoding utf8 contracts/v1/prepare.request.json | .\bin\devcontext.exe prepare --json
 ```
 
 macOS 或 Linux 下可直接运行 `go run ./cmd/devcontext prepare --json < contracts/v1/prepare.request.json`。
+
+升级时请同步更新共用同一个 DEVCONTEXT_HOME 的 CLI。首次打开状态库时会迁移到 v6，旧版 CLI 无法打开 v6。迁移保留暂停和撤销记录。执行一次 `devcontext sync --repo <仓库标识>` 可为符合条件的仓库建立加速所需的校验记录。沿用旧的同步时间不会延长 24 小时有效期。
 
 未配置受信仓库时，样例请求会安全返回空结果。用 `python cmd/devcontext/replay.py bin/devcontext.exe` 可在临时仓库运行含真实决策的六步回放。
 

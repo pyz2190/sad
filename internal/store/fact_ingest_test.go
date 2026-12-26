@@ -2,11 +2,37 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/pyz2190/sad/internal/domain"
 )
+
+func TestIngestFactsOrdersPerStreamAndRollsBackOnError(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newMigratedTest(t)
+	now := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	run := Run{ID: "run", Scope: domain.Scope{RepoID: "checkout"}, CreatedAt: now, UpdatedAt: now}
+	base := domain.Fact{Class: domain.Workspace, Field: "runtime.db_engine", Stream: "runtime", Sequence: 5, Value: "postgres"}
+	stale, conflict, other, next := base, base, base, base
+	stale.Sequence, conflict.Value = 4, "mysql"
+	other.Field, other.Stream, other.Class = "project", "git", domain.Project
+	next.Sequence, next.Withdrawn = 6, true
+	got, err := s.IngestFacts(ctx, run, []domain.Fact{base, base, stale, conflict, other})
+	want := []FactApplyResult{FactApplied, FactDuplicate, FactStale, FactConflict, FactApplied}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("results %v, want %v: %v", got, want, err)
+	}
+	run.Scope.Epoch = 7
+	if _, err := s.IngestFacts(ctx, run, []domain.Fact{next, {}}); err == nil {
+		t.Fatal("accepted malformed batch")
+	}
+	head, err := s.GetFactHead(ctx, "run", base.Field, base.Stream)
+	if err != nil || !head.Conflict || head.Fact.Sequence != 5 || head.Fact.Withdrawn || head.Fact.Scope.Epoch != 0 {
+		t.Fatalf("partial write: %+v %v", head, err)
+	}
+}
 
 func TestIngestFactHeadSequenceConflictAndWithdrawal(t *testing.T) {
 	ctx := context.Background()

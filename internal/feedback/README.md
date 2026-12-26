@@ -13,7 +13,7 @@
 
 ## C48 最小反例
 
-`prepare` 记录决策时，把当时的快照字段存入 `decision.snapshot_fields_json`。
+`prepare` 把决策时的事实存入 `decision.snapshot_fields_json`。从 v6 起，同次请求内运行、摘要和字段都相同的决策用 `snapshot_ref` 指向首条决策。通过 `GetDecision` 读取完整快照，不能用当前环境补写历史。
 `feedback.BuildC48` 只接受 `payment.retry` 决策，且快照中已验证的
 `db.engine=postgres`、`runtime.db_engine=mysql`；输出与
 `testdata/payment/C48.jsonl` 字节一致的一行 JSONL：
