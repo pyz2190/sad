@@ -84,4 +84,27 @@ node --test --test-reporter=spec test/live.test.mjs
 |[协议与故障](test/bridge.test.mjs)|超时含调度 281 ms，子进程已退出。非法输出、超量、重复键、伪造字段、过期、诱导和敏感标记被拒绝。|
 |[生命周期](test/dsh.test.mjs)|取消、卸载、过期消息、跨任务隔离和继续次数通过。|
 
-以上耗时包含测试框架，不能替代 [100 条规则性能验收](../../experiments/results/report.md)。未测线上 KV Cache 成本，未注册真实 Codex 或 Claude Code 会话。
+以上耗时包含测试框架，不能替代 [100 条规则性能验收](../../experiments/results/report.md)。未测线上 KV Cache 成本。下面单列真实 CLI 会话与本地协议测试。
+
+## Codex 和 Claude Code 实机会话
+
+[隔离脚本](test/hosts.mjs) · [脱敏结果](test/hosts-evidence.json)
+
+使用 Windows 11、Node 26.15.0。在前面的真实 CLI 测试环境运行，保留 DEVCONTEXT_TEST_CLI，移除本次测试用的 DEVCONTEXT_DSH_BIN。工作目录为 adapters/dsh。DEVCONTEXT_CODEX_BIN 和 DEVCONTEXT_CLAUDE_BIN 分别指向已安装的原生 codex.exe 与 claude.exe，DEVCONTEXT_GIT_BASH 指向 Git for Windows 的 bash.exe。使用不含空格或 shell 特殊字符的适配器与临时目录。先执行 npm run build。
+
+```powershell
+$env:DEVCONTEXT_TEST_HOST = "codex"
+node --test --test-reporter=spec test/live.test.mjs
+$env:DEVCONTEXT_TEST_HOST = "claude-code"
+node --test --test-reporter=spec test/live.test.mjs
+Remove-Item Env:DEVCONTEXT_TEST_HOST
+```
+
+脚本在临时目录创建独立配置和 Git 仓库。Codex 使用只读模式，通过 [hooks/list](https://github.com/openai/codex/blob/rust-v0.135.0/codex-rs/app-server/README.md#hookslist) 核对唯一 Hook 的文件、命令、事件、匹配器和摘要，只在临时配置中信任该定义。Claude Code 只开放读取特定缺失文件的 Bash 测试。脚本不读取个人会话或使用账号凭据。
+
+两个 CLI 都实际运行工具和 Hook。回环端点返回固定的工具请求和结束消息，检查宿主发出的完整 input 或 messages。hasResult 表示最新工具结果含测试故障标记，visible 表示模型请求中含目标建议。测试不保存原始请求。此证据只说明宿主向模型发送的内容，不能证明线上模型理解或采纳。
+
+|已安装版本|完整请求中的建议|限制|
+|---|---|---|
+|Codex CLI 0.135.0|初始无，直接非零退出后无，读取合成 CI 故障摘要后有|本机未验证直接非零退出触发成功。单独的事件回放仍测试非零字段映射。|
+|Claude Code 2.1.205|初始无，Bash 读取缺失文件失败后有|仅验证 PostToolUseFailure，不扩展权限或代替用户审批。|
