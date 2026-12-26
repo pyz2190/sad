@@ -1,5 +1,7 @@
 # DevContext
 
+**开发与评审基线**　[DC-01 / DC-02 有条件批准的设计](docs/design-baseline.md) · [需求追踪矩阵](docs/requirements.md) · [P0 验收](docs/handoff.md)。运行形态采用本地优先，DSH 后续完整模型请求须纳入验收。下方五天计划和既有实验是历史记录。
+
 DevContext 根据故障现场和当前代码，判断一条团队经验能否用于本次任务。Go 引擎通过本地 CLI 提供统一协议，宿主保留工具执行和审批权限。
 
 [Backlog](docs/backlog.md) · [开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
