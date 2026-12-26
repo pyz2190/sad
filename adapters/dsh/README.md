@@ -11,7 +11,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-测试先编译 TypeScript，在本机使用模拟 CLI。启用真实进程测试时，先从 [1 号 PR #38](https://github.com/pyz2190/sad/pull/38) 构建二进制，然后提供绝对路径。测试创建临时 Git 仓库、合成授权和 SQLite 库，只在该目录运行。无需在线模型或凭据。
+测试先编译 TypeScript，在本机使用模拟 CLI。启用真实进程测试时，先从 [引擎维护 PR #54](https://github.com/pyz2190/sad/pull/54) 合并后的 main 构建二进制，然后提供绝对路径。测试创建临时 Git 仓库、合成授权和 SQLite 库，只在该目录运行。无需在线模型或凭据。
 
 ```sh
 DEVCONTEXT_TEST_CLI=/opt/devcontext/bin/devcontext npm test
@@ -33,18 +33,55 @@ await ctx.plugin(devcontext, config)
 
 - `tools/result` 仅在失败输出中检查配置的故障标记。普通文件读取和重复失败不启动进程。工具输出、用户命令和原始会话标识不会发往 CLI。缺少 failureRef 时省略该字段。
 - `agent/pre-step` 只调用一次 next。按 Agent 隔离状态，检查版本、epoch、请求标识及 TTL。使用参数数组和标准输入，无 shell。off 不注册监听，observe 不注入，suggest 才允许 `agent.inject()`。不修改工具权限。
-- 注入消息入队后，在下次模型请求接收消息时再次校验。已进入模型历史的旧消息不能撤回。改变观测或监控文件会重新判断，在 MySQL 下没有新提示。
-- 280 ms 时终止未完成的直接子进程，给 300 ms 的宿主预算预留清理时间。进程启动、调度和系统负载仍会影响墙钟时间，超时不重试。切换任务、取消和卸载会隔离或中止旧请求。
+- DSH 在 pre-step 前已取出待处理消息。插件调用 agent.inject() 后，只在队列中核对本次消息的唯一 ID、来源、决策和内容，取回这一条放入当前已获准的步骤。延后的消息会再验版本和 TTL。其他待处理消息不动。
+- CLI 子进程和历史日志读取共享 280 ms 截止时间，给 300 ms 总预算预留调度和清理时间。超时终止子进程，迟到的历史读取无法更改后续步骤。当前步不重试。卸载时取消尚未完成的调用。
+- receipts 可设为 live、replay 或 off，默认 live。收到合法消息后回传 received。只有在 assistant-stream 事件中确认本会话的节点可见时才回传 exposed。回执异步写入，失败时保持未知，不推断采纳。测试工具默认 replay。
+- 停用时在宿主中卸载插件或移除配置并重启。需要先停用规则时，使用 [pause 或 revoke](../../docs/local-review.md)，在仍启用插件的会话里再执行一步，核对失效提示。卸载不会删除审计历史。
 
-## 可复核的证据
+## DC-02 历史控制
 
-[探针](test/loop.mjs) 运行 DSH 的 ToolRuntime、AgentLoop 和 Cordis。测试工具抛出脱敏标记，录制用 LlmAdapter 检查传入模型适配器的实际消息，按消息 ID 统计新增内容。没有调用远程推理服务。另两个宿主的证据止于 Hook 输入输出。
+[实现](src/history.ts)按 Agent 和当前会话对象保存最多 32 条未失效的本插件交付。历史 ID 通过可选 --history 传递。受信 CLI 标准错误流中的独立控制记录必须绑定本次 request、epoch 和已知决策。去重、普通空结果、取消、超时、坏回包和无效控制记录均不足以确认失效。delivery.version 变化触发复查，本地定时复查也不会自行判失效。
 
-| 测试 | 本次 Windows 实测 |
-| --- | --- |
-| 模拟 CLI 和 DSH | bash 失败标记 CHECKOUT_LOCK_CONTENTION，三次子进程为 114、105、121 ms，7 次录制请求中依次出现核实问题、建议，没有第三条新增提示 |
-| [真实 CLI](test/live.test.mjs) | 通过 Collector 读取独立 CI、工作区和证明文件。只更新工作区，缺库、PostgreSQL、MySQL 依次为 caution、apply、静默，DSH 分别为 254、221、216 ms。两种 Hook 可执行入口的动作一致 |
-| [故障测试](test/bridge.test.mjs) | 非零退出、非法 JSON、重复键、超大输出、伪造字段、过期、诱导文本、私密标记均跳过。超时实测 294 ms，随后检查直接子进程 PID 已退出 |
-| [中间件](test/dsh.test.mjs) | 测试取消、卸载、过期消息、跨任务隔离和继续次数。off 不采集，observe 无注入 |
+收到确切证据时，插件在原始事件中核验消息 ID、来源、决策和内容，只把该 seq 对应的单个 surface 节点替换为非空短标记。原始事件保留，标记用 sourceEventSeqs 关联原事件。压缩导致原 seq 已退出 surface 时，仅追加一次通知，不覆盖摘要。跨会话、插件重启后无法确认归属的节点不动。摘要已有的转述和模型已受到的影响无法保证消除。
 
-以上是单轮原始观测。Windows 冷启动曾超过 300 ms，故障时应静默继续。测试未测量线上模型采纳率或百规则延迟分位数。
+## 真实 DSH 安装验收
+
+[测试入口](test/installed.mjs) · [临时工具和模型适配器](test/installed-probe.mjs) · [脱敏请求统计与回执](test/installed-evidence.json)
+
+在仓库根目录构建发布版 CLI，安装隔离的 DSH，并在本机回环地址启动兼容 chat/completions 的离线模型。验收使用[原实验记录](../../experiments/results/manifest.json)中的 llama.cpp 和 Qwen2.5-Coder-1.5B-Instruct Q4_K_M。DEVCONTEXT_TEST_PORT 填实际本地端口。不要将探针放进个人 DSH 配置。以下为 PowerShell 复现步骤。
+
+```powershell
+go build -trimpath -ldflags="-s -w" -o bin/dc-eval.exe ./cmd/devcontext
+npm install --prefix ./tmp/dc-host --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+$env:DEVCONTEXT_TEST_CLI = (Resolve-Path bin/dc-eval.exe).Path
+$env:DEVCONTEXT_DSH_BIN = (Resolve-Path tmp/dc-host/node_modules/@deepseek-ai/dsh/lib/bin.js).Path
+$env:DEVCONTEXT_TEST_PORT = "8080"
+Set-Location adapters/dsh
+npm ci --ignore-scripts
+npm run build
+node --test --test-reporter=spec test/live.test.mjs
+```
+
+测试以两份临时配置分别执行 dsh headless --patch。真实 DSH 运行工具、插件、上下文与消息循环，测试专用工具抛出合成错误。测试适配器逐次检查完整 messages，只将合成的 DevContext 消息文本送入回环模型做分类。它不转发原始 system、用户或工具消息，不让分类器选择工具或控制任务。此项验证宿主交付和禁用，不评估模型采纳或线上服务。
+
+|启用时的阶段|首个主模型请求消息总数|完整请求中的建议|失效标记数|
+|---|---:|---|---:|
+|故障前|4|无|0|
+|缺少运行库|7|caution|0|
+|切至 PostgreSQL|10|apply|1|
+|切至 MySQL|12|无|2|
+
+单消息后台请求也保留在证据中。两次交付均收到 received 和 exposed，未产生 adopted。禁用后同一错误仍触发，所有请求均无建议或标记，事件计数不变。小模型在没有建议时也可能回答 apply，不能用它的回答推断旧建议仍在请求里。
+
+## 故障与跨宿主测试
+
+取消设置 DEVCONTEXT_DSH_BIN 后，设置 DEVCONTEXT_TEST_CLI 并执行 npm test。以下为 Windows 11、Node 26.15.0 的一次观测，10 项通过，无跳过。
+
+|测试|观察|
+|---|---|
+|[真实 CLI 与 DSH AgentLoop testkit](test/live.test.mjs)|缺库、PostgreSQL、MySQL 三次调用 178、134、136 ms。重新切回 PostgreSQL 后执行规则撤销，连续两次完整请求均无旧建议。Codex 和 Claude Code 分别为 Hook 回放、事件映射。|
+|[历史和压缩](test/history.test.mjs)|核验原事件不变，用户粘贴的相同正文不动，超时、去重和异常不替换。单节点替换和压缩后追加通知的整步分别为 5.11、4.02 ms。模拟日志读取挂起，整步 292.91 ms，迟到结果无效。|
+|[协议与故障](test/bridge.test.mjs)|超时含调度 281 ms，子进程已退出。非法输出、超量、重复键、伪造字段、过期、诱导和敏感标记被拒绝。|
+|[生命周期](test/dsh.test.mjs)|取消、卸载、过期消息、跨任务隔离和继续次数通过。|
+
+以上耗时包含测试框架，不能替代 [100 条规则性能验收](../../experiments/results/report.md)。未测线上 KV Cache 成本，未注册真实 Codex 或 Claude Code 会话。

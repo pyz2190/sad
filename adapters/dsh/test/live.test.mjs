@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { config, samples } from './support.mjs'
 import { probe } from './loop.mjs'
+import { installed } from './installed.mjs'
 
 const cli = process.env.DEVCONTEXT_TEST_CLI
 test(
@@ -121,6 +122,10 @@ test(
         sequence,
         runtime_db_engine,
       })
+    if (process.env.DEVCONTEXT_DSH_BIN) {
+      set(1, '')
+      return installed(t, c)
+    }
     const dsh = await probe(t, c)
     assert.deepEqual(await dsh.step('read'), [])
     const hook = (host) => {
@@ -144,7 +149,28 @@ test(
     ]
     for (const [i, [engine, expected]] of steps.entries()) {
       set(i + 1, engine)
+      const start = dsh.requests.length
       const messages = await dsh.step(i === 0 ? 'bash' : undefined)
+      const forms = (full) =>
+        full
+          .filter((m) => m.source.kind === 'devcontext')
+          .map((m) => m.source.form)
+      if (expected) {
+        const first = dsh.requests[start]
+        assert.equal(forms(first).filter((f) => f === 'recall').length, 1)
+        assert.ok(
+          first.some(
+            (m) =>
+              m.source.kind === 'devcontext' &&
+              m.content[0].text.includes('DevContext ' + expected),
+          ),
+        )
+      }
+      if (engine === 'mysql') {
+        assert.ok(dsh.requests.length > start)
+        for (const full of dsh.requests.slice(start))
+          assert.deepEqual(forms(full), ['invalidated', 'invalidated'])
+      }
       const action = (text) => text?.match(/DevContext (caution|apply)/)?.[1]
       const actual = [
         action(messages[0]),
@@ -174,5 +200,32 @@ test(
     put('adapter.json', withoutCI)
     assert.equal(hook('codex'), undefined)
     assert.equal(hook('claude-code'), undefined)
+    put('adapter.json', c)
+    assert.match((await dsh.step())[0], /DevContext apply/)
+    const active = JSON.parse(
+      command(cli, ['draft', 'active', '--repo', c.repo]),
+    )
+    const rule = active.find((r) => r.RuleID === 'payment.retry')
+    command(cli, [
+      'draft',
+      'revoke',
+      '--repo',
+      c.repo,
+      '--id',
+      rule.RuleID,
+      '--digest',
+      rule.RuleDigest,
+    ])
+    const start = dsh.requests.length
+    await dsh.step()
+    await dsh.step()
+    assert.ok(dsh.requests.length >= start + 2)
+    for (const full of dsh.requests.slice(start)) {
+      const own = full.filter((m) => m.source.kind === 'devcontext')
+      assert.deepEqual(
+        own.map((m) => m.source.form),
+        ['invalidated', 'invalidated', 'invalidated'],
+      )
+    }
   },
 )

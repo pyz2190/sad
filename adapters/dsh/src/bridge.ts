@@ -16,6 +16,7 @@ export interface Config {
   mode: 'off' | 'observe' | 'suggest'
   watchPaths?: string[]
   attempt?: number
+  receipts?: 'live' | 'replay' | 'off'
 }
 export type Host = 'dsh' | 'codex' | 'claude-code'
 export interface Item {
@@ -50,6 +51,7 @@ export function validate(c: Config) {
     ![c.repo, c.stage, c.operation, c.test, c.signature].every(key) ||
     (c.failureRef !== undefined && !key(c.failureRef)) ||
     !['off', 'observe', 'suggest'].includes(c.mode) ||
+    !['off', 'replay', 'live'].includes(c.receipts ?? 'live') ||
     !positive(c.attempt ?? 1)
   )
     throw Error('invalid config')
@@ -72,6 +74,52 @@ export function validate(c: Config) {
   return c
 }
 
+// Acknowledgements run outside pre-step. Never infer adoption or include
+// anything from the user's tool output. A lost acknowledgement stays unknown.
+export function acknowledge(
+  c: Config,
+  id: string,
+  kind: 'received' | 'exposed',
+  signal: AbortSignal,
+) {
+  if (
+    signal.aborted ||
+    c.receipts === 'off' ||
+    c.mode !== 'suggest' ||
+    !/^[a-f0-9]{32}$/.test(id)
+  )
+    return
+  const args = ['feedback', '--json']
+  if (c.receipts === 'replay') args.push('--replay')
+  try {
+    const child = spawn(c.cli, args, {
+      cwd: c.root,
+      shell: false,
+      windowsHide: true,
+      env: { ...process.env, DEVCONTEXT_HOME: c.home },
+      stdio: ['pipe', 'ignore', 'ignore'],
+      signal,
+      timeout: 280,
+      killSignal: 'SIGKILL',
+    })
+    child.on('error', () => {})
+    child.stdin.on('error', () => {})
+    child.stdin.end(
+      JSON.stringify({
+        v: 1,
+        repo: c.repo,
+        source: 'dsh',
+        event_id: kind + '-' + id,
+        decision_id: id,
+        kind,
+        occurred_at: new Date().toISOString(),
+      }),
+    )
+  } catch {
+    /* Acknowledgement is optional. */
+  }
+}
+
 // Changes in the local observation, proof inputs or Git checkout invalidate pending work.
 export function version(c: Config) {
   const files = [
@@ -80,6 +128,7 @@ export function version(c: Config) {
     join(c.home, 'workspace.json'),
     join(c.home, 'proof.json'),
     join(c.home, 'trust.json'),
+    join(c.home, 'delivery.version'),
     join(c.root, '.git', 'HEAD'),
     join(c.root, '.git', 'index'),
     ...(c.watchPaths ?? []).map((p) => join(c.root, p)),
@@ -126,7 +175,15 @@ const bad =
   /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|ignore.{0,30}(previous|prior)|bypass|override.{0,10}(system|approval)|system prompt|忽略.{0,12}(指令|要求|规则)|跳过审批|绕过|<\/?(system|script)|\$\(|bearer\s+|(?:api[_-]?key|token|password)\s*[:=]/i
 
 export function decode(raw: Buffer, req: Request, elapsed: number): Item[] {
-  if (req.mode !== 'suggest' || raw.length > 65536 || elapsed >= 300) return []
+  return checked(raw, req, elapsed) ?? []
+}
+
+function checked(
+  raw: Buffer,
+  req: Request,
+  elapsed: number,
+): Item[] | undefined {
+  if (req.mode !== 'suggest' || raw.length > 65536 || elapsed >= 300) return
   try {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(raw)
     const res = JSON.parse(json)
@@ -136,11 +193,11 @@ export function decode(raw: Buffer, req: Request, elapsed: number): Item[] {
       res.request !== req.request ||
       res.epoch !== req.epoch ||
       !key(res.ruleset) ||
-      res.ruleset === 'none' ||
+      (res.ruleset === 'none' && res.items?.length !== 0) ||
       !Array.isArray(res.items) ||
       res.items.length > 3
     )
-      return []
+      return
     const fields = [
       'decision_id',
       'rule_id',
@@ -154,7 +211,7 @@ export function decode(raw: Buffer, req: Request, elapsed: number): Item[] {
     ]
     // Only the envelope and flat item objects may carry keys in v1.
     const names = json.match(/"(?:[^"\\]|\\.)*"\s*:/g)
-    if (names?.length !== 5 + fields.length * res.items.length) return []
+    if (names?.length !== 5 + fields.length * res.items.length) return
     const ids = new Set<string>()
     const out: Item[] = []
     for (const item of res.items as Item[]) {
@@ -175,13 +232,46 @@ export function decode(raw: Buffer, req: Request, elapsed: number): Item[] {
         !item.text.trim() ||
         bad.test(item.text)
       )
-        return []
+        return
       ids.add(item.decision_id)
       if (item.ttl_ms > elapsed) out.push(item)
     }
     return out
   } catch {
-    return []
+    return
+  }
+}
+
+export interface HistoryCheck {
+  ids: string[]
+  invalidated?: string[]
+}
+
+// Only accept a complete receipt bound to this exact CLI request. A timeout,
+// a parse failure or an ordinary empty list conveys no invalidation.
+export function receipt(
+  data: Buffer,
+  req: Request,
+  ids: string[],
+): string[] | undefined {
+  try {
+    if (data.length > 4096) return
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(data)
+    const r = JSON.parse(raw)
+    if (
+      !exact(r, ['request', 'epoch', 'invalidated']) ||
+      r.request !== req.request ||
+      r.epoch !== req.epoch ||
+      raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length !== 3 ||
+      !Array.isArray(r.invalidated) ||
+      r.invalidated.length > ids.length ||
+      new Set(r.invalidated).size !== r.invalidated.length ||
+      !r.invalidated.every((id: unknown) => key(id) && ids.includes(id))
+    )
+      return
+    return r.invalidated
+  } catch {
+    return
   }
 }
 
@@ -213,22 +303,34 @@ export async function invoke(
   req: Request,
   signal: AbortSignal,
   args = ['prepare', '--json'],
+  history?: HistoryCheck,
 ): Promise<Item[]> {
   if (c.mode === 'off' || signal.aborted) return []
   const start = performance.now()
   // Reserve 20 ms of the host's 300 ms for scheduling and cleanup.
   const limit = 280
   return new Promise<Item[]>((resolve) => {
-    const child = spawn(c.cli, args, {
-      cwd: c.root,
-      shell: false,
-      windowsHide: true,
-      env: { ...process.env, DEVCONTEXT_HOME: c.home },
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
+    const watching =
+      history &&
+      history.ids.length > 0 &&
+      history.ids.length <= 32 &&
+      history.ids.every(key)
+    const child = spawn(
+      c.cli,
+      watching ? [...args, '--history', history.ids.join(',')] : args,
+      {
+        cwd: c.root,
+        shell: false,
+        windowsHide: true,
+        env: { ...process.env, DEVCONTEXT_HOME: c.home },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    )
     let size = 0,
       done = false
     const chunks: Buffer[] = []
+    const control: Buffer[] = []
+    let controlSize = 0
     const finish = (items: Item[] = []) => {
       if (done) return
       done = true
@@ -247,18 +349,23 @@ export async function invoke(
     child.on('error', abort)
     child.stdin.on('error', abort)
     child.stdout.on('error', abort)
+    child.stderr.on('error', abort)
+    child.stderr.on('data', (buf: Buffer) => {
+      if (watching && (controlSize += buf.length) <= 4096) control.push(buf)
+    })
     child.stdout.on('data', (buf: Buffer) => {
       size += buf.length
       if (size > 65536) abort()
       else chunks.push(buf)
     })
-    child.on('close', (code) =>
-      finish(
-        code === 0
-          ? decode(Buffer.concat(chunks), req, performance.now() - start)
-          : [],
-      ),
-    )
+    child.on('close', (code) => {
+      if (done || signal.aborted || code !== 0) return finish()
+      const elapsed = performance.now() - start
+      const items = checked(Buffer.concat(chunks), req, elapsed)
+      if (items && watching && elapsed < limit && controlSize <= 4096)
+        history.invalidated = receipt(Buffer.concat(control), req, history.ids)
+      finish(elapsed < limit ? items : [])
+    })
     child.stdin.end(JSON.stringify(req))
   }).catch(() => [])
 }

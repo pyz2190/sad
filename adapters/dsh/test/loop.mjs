@@ -42,11 +42,12 @@ export async function probe(t, c, run = invoke) {
   await ctx.plugin({
     name: 'devcontext-probe',
     apply(context) {
-      register(context, c, async (config, req, signal) => {
+      register(context, c, async (config, req, signal, args, history) => {
         const start = performance.now()
-        const items = await run(config, req, signal)
+        const items = await run(config, req, signal, args, history)
         calls.push({
           epoch: req.epoch,
+          invalidated: history?.invalidated?.length ?? 0,
           actions: items.map((i) => i.action),
           ms: Math.round(performance.now() - start),
         })
@@ -63,7 +64,9 @@ export async function probe(t, c, run = invoke) {
     new Map(
       requests
         .flat()
-        .filter((m) => m.source.kind === 'devcontext')
+        .filter(
+          (m) => m.source.kind === 'devcontext' && m.source.form === 'recall',
+        )
         .map((m) => [m.id, m.content[0].text]),
     )
   let id = 0
@@ -88,5 +91,5 @@ export async function probe(t, c, run = invoke) {
       .filter(([key]) => !before.has(key))
       .map(([, text]) => text)
   }
-  return { step, calls, errors, requests }
+  return { step, calls, errors, requests, agent }
 }

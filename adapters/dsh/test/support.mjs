@@ -20,6 +20,7 @@ export function config(t) {
     signature: 'CHECKOUT_LOCK_CONTENTION',
     failureRef: 'ci-run7-job3-a2',
     mode: 'suggest',
+    receipts: 'replay',
     watchPaths: ['go.mod', 'service/payment/charge.go'],
   }
 }
