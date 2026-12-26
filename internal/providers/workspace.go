@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	pathpkg "path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,23 +30,18 @@ type WorkspaceObservation struct {
 	Withdrawn       bool      `json:"withdrawn"`
 }
 
-// WorkspaceProvider reads the current workspace observation file. File is
-// optional; when empty it defaults to <Root>/.devcontext/workspace.json.
+// WorkspaceProvider reads the current workspace observation file. File is required outside the worktree.
 type WorkspaceProvider struct {
 	Root string
 	File string
 }
 
-func (p WorkspaceProvider) path() string {
-	if p.File != "" {
-		return p.File
-	}
-	return filepath.Join(p.Root, ".devcontext", "workspace.json")
-}
-
 // Read loads and validates the workspace observation.
 func (p WorkspaceProvider) Read() (WorkspaceObservation, error) {
-	path := p.path()
+	path := p.File
+	if err := externalFile(p.Root, path); err != nil {
+		return WorkspaceObservation{}, err
+	}
 	if path == "" {
 		return WorkspaceObservation{}, errors.New("providers: workspace observation path is empty")
 	}

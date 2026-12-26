@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/pyz2190/sad/internal/domain"
@@ -35,16 +34,12 @@ type ProofProvider struct {
 	WatchPaths []string
 }
 
-func (p ProofProvider) path() string {
-	if p.File != "" {
-		return p.File
-	}
-	return filepath.Join(p.Root, ".devcontext", "proof.json")
-}
-
 // Read loads and validates the proof observation.
 func (p ProofProvider) Read() (ProofObservation, error) {
-	path := p.path()
+	path := p.File
+	if err := externalFile(p.Root, path); err != nil {
+		return ProofObservation{}, err
+	}
 	if path == "" {
 		return ProofObservation{}, errors.New("providers: proof observation path is empty")
 	}

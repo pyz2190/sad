@@ -93,16 +93,22 @@ func (s *GitRuleStore) Load(ctx context.Context, ref domain.TrustedRef) (domain.
 	authorized := domain.TrustedRef{
 		RepoID: repo.RepoID, Root: repo.Root, Commit: repo.Commit, SyncedAt: repo.SyncedAt,
 	}
-	if err := s.verifyAnchor(ctx, repo); err != nil {
-		return domain.RuleSet{}, err
-	}
-
+	// Overlap pinned, read-only lookups with Git startup. Neither cache
+	// writes nor returned rules are allowed before the anchor is verified.
+	anchor := make(chan error, 1)
+	go func() { anchor <- s.verifyAnchor(ctx, repo) }()
 	if s.cache != nil {
 		if set, ok := s.loadCached(ctx, authorized); ok {
+			if err := <-anchor; err != nil {
+				return domain.RuleSet{}, err
+			}
 			return set, nil
 		}
 	}
 	set, err := s.loadFromGit(ctx, repo, authorized)
+	if anchorErr := <-anchor; anchorErr != nil {
+		return domain.RuleSet{}, anchorErr
+	}
 	if err != nil {
 		return domain.RuleSet{}, err
 	}
@@ -179,7 +185,19 @@ func rulesFromIndex(index RuleIndex) ([]domain.Rule, error) {
 }
 
 func (s *GitRuleStore) loadFromGit(ctx context.Context, repo TrustedRepository, ref domain.TrustedRef) (domain.RuleSet, error) {
+	// Both commands use the same immutable commit, never HEAD. Validate
+	// the exact manifest path and its file mode before decoding the blob.
+	type blob struct {
+		raw []byte
+		err error
+	}
+	result := make(chan blob, 1)
+	go func() {
+		raw, err := s.git(ctx, repo.Root, "cat-file", "blob", repo.Commit+":"+RulesManifestPath)
+		result <- blob{raw, err}
+	}()
 	tree, err := s.listTree(ctx, repo.Root, repo.Commit)
+	data := <-result
 	if err != nil {
 		return domain.RuleSet{}, err
 	}
@@ -190,11 +208,10 @@ func (s *GitRuleStore) loadFromGit(ctx context.Context, repo TrustedRepository, 
 	if !isRegularFile(manifest) {
 		return domain.RuleSet{}, fmt.Errorf("%w: rules manifest is not a regular file", ErrUnsafePath)
 	}
-	raw, err := s.git(ctx, repo.Root, "cat-file", "blob", manifest.object)
-	if err != nil {
-		return domain.RuleSet{}, fmt.Errorf("store: read trusted rules manifest: %w", err)
+	if data.err != nil {
+		return domain.RuleSet{}, fmt.Errorf("store: read trusted rules manifest: %w", data.err)
 	}
-	rules, err := decodeRuleManifest(raw)
+	rules, err := decodeRuleManifest(data.raw)
 	if err != nil {
 		return domain.RuleSet{}, err
 	}
@@ -329,7 +346,12 @@ func gitExitCode(err error) int {
 func (s *GitRuleStore) git(ctx context.Context, root string, args ...string) ([]byte, error) {
 	all := append([]string{"-C", root}, args...)
 	cmd := exec.CommandContext(ctx, s.gitPath, all...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = []string{"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -106,6 +106,8 @@ type Engine struct {
 	Recheck  func() bool
 	// Mark is an optional local timing observer. It receives no task data.
 	Mark func(string)
+	// Evaluated observes fresh decisions, even those that produced no text.
+	Evaluated func(domain.Decision)
 }
 
 func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bool, detail string) (domain.PrepareResponse, error) {
@@ -132,6 +134,10 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	if err != nil {
 		return empty, err
 	}
+	active, err := e.Gate.Candidates(ctx, ref, set)
+	if err != nil {
+		return empty, err
+	}
 	var allowed []domain.Rule
 	dependencies := map[string]string{}
 	// Identical watch lists share one read in this snapshot only. Each
@@ -141,11 +147,7 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		if r.Project != ref.RepoID || !r.ExpiresAt.After(at) || len(r.Evidence) == 0 {
 			continue
 		}
-		check, err := e.Gate.Check(ctx, ref, set, r)
-		if err != nil {
-			return empty, err
-		}
-		if !check.AllowText || !check.SyncedAt.Equal(ref.SyncedAt) {
+		if !active[r.ID] {
 			continue
 		}
 		allowed = append(allowed, r)
@@ -202,6 +204,15 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	policy.ResolveConflicts(candidates)
 	var requested []policy.Candidate
+	var batch []store.DecisionRecord
+	var deliveries map[string]store.FactHead
+	if !query {
+		deliveries, err = db.DeliveryHeads(ctx, run, scope)
+		if err != nil {
+			return empty, err
+		}
+	}
+	var invalid []store.FactHead
 	for _, c := range candidates {
 		rule := c.Rule
 		if detail != "" && detail != rule.ID {
@@ -213,24 +224,17 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		}
 		c.Decision.ID = hex.EncodeToString(nonce[:])
 		c.Item.DecisionID = c.Decision.ID
-		if err = db.InsertDecision(ctx, store.DecisionRecord{
+		batch = append(batch, store.DecisionRecord{
 			Decision: c.Decision, RunID: run, CreatedAt: at,
 			SnapshotFields: snapshots[rule.ID].Fields,
-		}); err != nil {
-			return empty, err
-		}
+		})
 		if !query {
-			prev, err := db.GetFactHead(ctx, run, "delivery/"+rule.ID, "engine")
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return empty, err
-			}
+			prev, delivered := deliveries["delivery/"+rule.ID]
 			generations[rule.ID] = prev.Fact.Sequence + 1
-			if err == nil {
-				if c.Decision.Action == domain.Abstain || prev.Fact.EvidenceRef != c.Fingerprint {
-					if err := invalidate(ctx, db, prev, at); err != nil {
-						return empty, err
-					}
-				} else {
+			if delivered {
+				if c.Decision.Result == domain.False {
+					invalid = append(invalid, prev)
+				} else if c.Decision.Action != domain.Abstain && prev.Fact.EvidenceRef == c.Fingerprint {
 					_, err = db.GetEvent(ctx, req.Repo, "engine", "invalid-"+prev.Fact.Value)
 					if err != nil && !errors.Is(err, store.ErrNotFound) {
 						return empty, err
@@ -241,11 +245,14 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		}
 		requested = append(requested, c)
 	}
+	if err := db.RecordCandidates(ctx, batch, req.Repo, req.Request, scope.BaseRevision); err != nil {
+		return empty, err
+	}
 	selected := policy.Select(requested, e.Budget, seen)
 	if e.Mark != nil {
 		e.Mark("return")
 	}
-	if len(selected) == 0 {
+	if len(selected) == 0 && len(invalid) == 0 && e.Evaluated == nil {
 		return response, nil
 	}
 	if !e.Recheck() {
@@ -259,6 +266,16 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 		head, err := db.GetFactHead(ctx, run, "snapshot", "local")
 		if err != nil || head.Fact.Sequence != o.Sequence || head.Fact.Value != builder.Hash(o) {
 			return empty, err
+		}
+	}
+	for _, prev := range invalid {
+		if err := invalidate(ctx, db, prev, at); err != nil {
+			return empty, err
+		}
+	}
+	if e.Evaluated != nil {
+		for _, row := range batch {
+			e.Evaluated(row.Decision)
 		}
 	}
 	for _, c := range selected {
@@ -319,6 +336,6 @@ func acceptExport(ctx context.Context, db *store.Store, run string, o builder.Lo
 }
 
 func invalidate(ctx context.Context, db *store.Store, prev store.FactHead, at time.Time) error {
-	_, err := db.InsertEvent(ctx, domain.Event{Version: 1, Repo: prev.Fact.Scope.RepoID, Source: "engine", EventID: "invalid-" + prev.Fact.Value, DecisionID: prev.Fact.Value, Kind: domain.Invalidated, OccurredAt: at}, at)
+	_, err := db.InsertEvent(ctx, domain.Event{Version: 1, Repo: prev.Fact.Scope.RepoID, Source: "engine", EventID: "invalid-" + prev.Fact.Value, DecisionID: prev.Fact.Value, Kind: domain.Invalidated, OccurredAt: at, EvidenceRef: "confirmed"}, at)
 	return err
 }

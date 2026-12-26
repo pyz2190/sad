@@ -165,11 +165,46 @@ func (g *DeliveryGate) Check(ctx context.Context, ref domain.TrustedRef, set dom
 	if g.State == nil {
 		return DeliveryDecision{}, errors.New("gate: delivery check needs a state store")
 	}
+	state, err := g.State.GetRepoState(ctx, ref.RepoID)
+	return g.evaluate(ref, set, rule, state, err, func() (store.RuleState, error) { return g.State.GetActiveRule(ctx, ref.RepoID, rule.ID) })
+}
+
+// Candidates shares a read of activation metadata across the initial filter.
+// Check still reads current state independently immediately before each delivery.
+func (g *DeliveryGate) Candidates(ctx context.Context, ref domain.TrustedRef, set domain.RuleSet) (map[string]bool, error) {
+	state, err := g.State.GetRepoState(ctx, ref.RepoID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := g.State.ListRuleStates(ctx, ref.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	active := make(map[string]store.RuleState)
+	for _, r := range rows {
+		if r.State == store.RuleActive {
+			active[r.RuleID] = r
+		}
+	}
+	allowed := make(map[string]bool)
+	for _, rule := range set.Rules {
+		d, err := g.evaluate(ref, set, rule, state, nil, func() (store.RuleState, error) { return active[rule.ID], nil })
+		if err != nil {
+			return nil, err
+		}
+		allowed[rule.ID] = d.AllowText && d.SyncedAt.Equal(ref.SyncedAt)
+	}
+	return allowed, nil
+}
+
+func (g *DeliveryGate) evaluate(ref domain.TrustedRef, set domain.RuleSet, rule domain.Rule, state store.RepoState, err error, lookup func() (store.RuleState, error)) (DeliveryDecision, error) {
 	decision := DeliveryDecision{
 		RuleID: rule.ID, Revision: rule.Revision, RuleDigest: rule.Digest,
 		RulesetDigest: set.Digest,
 	}
-	state, err := g.State.GetRepoState(ctx, ref.RepoID)
 	if errors.Is(err, store.ErrNotFound) {
 		decision.Status = DeliveryBlocked
 		decision.Reason = DeliveryReasonNotSynced
@@ -200,7 +235,7 @@ func (g *DeliveryGate) Check(ctx context.Context, ref domain.TrustedRef, set dom
 		decision.Reason = DeliveryReasonNotActive
 		return decision, nil
 	}
-	active, err := g.State.GetActiveRule(ctx, ref.RepoID, rule.ID)
+	active, err := lookup()
 	if errors.Is(err, store.ErrNotFound) {
 		decision.Status = DeliveryBlocked
 		decision.Reason = DeliveryReasonRevoked

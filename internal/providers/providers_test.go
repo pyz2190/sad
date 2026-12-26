@@ -14,6 +14,27 @@ import (
 	"github.com/pyz2190/sad/internal/store"
 )
 
+func TestObservationMustBeOutsideWorktree(t *testing.T) {
+	root := t.TempDir()
+	local := filepath.Join(root, ".devcontext")
+	if err := os.Mkdir(local, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(local, "proof.json")
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "proof.json", file} {
+		if externalFile(root, path) == nil {
+			t.Fatalf("accepted %q", path)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "linked")
+	if os.Symlink(local, link) == nil && externalFile(root, filepath.Join(link, "proof.json")) == nil {
+		t.Fatal("linked repository directory was trusted")
+	}
+}
+
 func providerScope() domain.Scope {
 	return domain.Scope{
 		RepoID: "checkout", TaskID: "dsh/task-9", AttemptID: "2",

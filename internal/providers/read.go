@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/pyz2190/sad/internal/gate"
 )
@@ -54,4 +56,33 @@ func readStrictFile(path string, dst any) error {
 		return fmt.Errorf("providers: %s has trailing data", path)
 	}
 	return nil
+}
+
+// externalFile rejects repository inputs even through a linked parent.
+func externalFile(root, file string) error {
+	if !filepath.IsAbs(file) {
+		return fmt.Errorf("providers: explicit absolute observation file required")
+	}
+	if root == "" {
+		return nil
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	actual, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(real, actual)
+	if err != nil {
+		if !strings.EqualFold(filepath.VolumeName(real), filepath.VolumeName(actual)) {
+			return nil
+		}
+		return err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	return fmt.Errorf("providers: observation must be outside repository")
 }

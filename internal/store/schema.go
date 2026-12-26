@@ -7,13 +7,14 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version written by Migrate.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 var migrations = []string{
 	schemaV1,
 	schemaV2,
 	schemaV3,
 	schemaV4,
+	schemaV5,
 }
 
 const schemaV1 = `
@@ -184,6 +185,20 @@ CREATE TABLE event_conflict (
 );
 
 CREATE INDEX event_conflict_repo ON event_conflict(repo);
+`
+
+const schemaV5 = `
+ALTER TABLE decision ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE decision ADD COLUMN code_sha TEXT NOT NULL DEFAULT '';
+CREATE TABLE review_log (
+ id INTEGER PRIMARY KEY, repo TEXT NOT NULL, draft TEXT NOT NULL, action TEXT NOT NULL,
+ previous_digest TEXT NOT NULL, digest TEXT NOT NULL, base_commit TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE INDEX review_lookup ON review_log(repo,draft,id);
+CREATE TABLE export_head (
+ repo TEXT NOT NULL, stream TEXT NOT NULL, sequence INTEGER NOT NULL,
+ PRIMARY KEY(repo,stream)
+);
 `
 
 // Migrate applies pending schema migrations in order. It is idempotent and

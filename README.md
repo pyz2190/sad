@@ -6,7 +6,7 @@ DevContext 根据故障现场和当前代码，判断一条团队经验能否用
 
 [Backlog](docs/backlog.md) · [开发方案](#开发方案) · [认领开发任务](#认领开发任务) · [快速验证](#快速验证) · [验收基线](#验收基线) · [联调与答辩清单](docs/handoff.md)
 
-**当前进度**　CLI 已接通受信 Git、SQLite、现场采集、策略、草稿、反馈和规则变更检查。[复现与演示](experiments/README.md) · [八题配对实验和性能报告](experiments/results/report.md) · [DSH 与 Hook 接入](adapters/dsh/README.md)。下文保留原五天开发方案。
+**当前进度**　CLI 已接通受信 Git、SQLite、现场采集、策略、草稿、反馈和规则变更检查。[本地采集、审核、发布及撤销](docs/local-review.md) · [复现与演示](experiments/README.md) · [八题配对实验和性能报告](experiments/results/report.md) · [DSH 与 Hook 接入](adapters/dsh/README.md)。下文保留原五天开发方案。
 
 ## Backlog
 
