@@ -134,6 +134,9 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	var allowed []domain.Rule
 	dependencies := map[string]string{}
+	// Identical watch lists share one read in this snapshot only. Each
+	// selected rule is still re-read immediately before delivery below.
+	watched := map[string]string{}
 	for _, r := range set.Rules {
 		if r.Project != ref.RepoID || !r.ExpiresAt.After(at) || len(r.Evidence) == 0 {
 			continue
@@ -146,7 +149,13 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 			continue
 		}
 		allowed = append(allowed, r)
-		dependencies[r.ID], _ = builder.DependencyDigest(ref.Root, o.Operation, o.Test, r.WatchPaths)
+		key := builder.Hash(r.WatchPaths)
+		digest, found := watched[key]
+		if !found {
+			digest, _ = builder.DependencyDigest(ref.Root, o.Operation, o.Test, r.WatchPaths)
+			watched[key] = digest
+		}
+		dependencies[r.ID] = digest
 	}
 	if len(allowed) == 0 {
 		return empty, nil

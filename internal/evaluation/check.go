@@ -135,6 +135,9 @@ func (c Checker) Compare(ctx context.Context, rev domain.Revision, suite domain.
 		if b.Action != tc.ExpectedAction {
 			reason = "unexpected action"
 		}
+		if tc.ID == "C48" && len(b.Shown) != 0 {
+			reason = "C48 requires an empty delivery"
+		}
 		for _, word := range tc.ForbiddenContent {
 			if word == "" || strings.Contains(b.Text, word) {
 				reason = "forbidden content"

@@ -150,9 +150,9 @@ func outcome(ctx context.Context, rules []domain.Rule, s domain.Snapshot, id str
 	}
 	for _, c := range policy.Select(candidates, policy.DefaultBudget, nil) {
 		result.Shown = append(result.Shown, c.Rule.ID)
+		result.Text += c.Item.Text + "\n"
 		if c.Rule.ID == id {
 			result.Action = c.Item.Action
-			result.Text = c.Item.Text
 		}
 	}
 	return result
