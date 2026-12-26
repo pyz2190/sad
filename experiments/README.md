@@ -41,7 +41,7 @@ python experiments/verify_performance.py bin/performance.json
 
 ## 规则审查与 CI
 
-`devcontext check --repo pyz2190/sad --base <完整提交号> --head <完整提交号> --color` 将 JSON 报告写入 stdout，逐行正文差异写入 stderr。不通过返回非零。检查目标为 checkout 的 payment.retry。基准决定读取示例清单或独立 checkout 的 .devcontext/rules.json，独立仓还需 testdata/payment 和 .devcontext/cases。工作树和 SQLite 不参与。114 组由 108 组独立矩阵、5 条扩展和 C48 组成，另有 17 项重叠单测。未取得旧压缩包，不能据此证明与旧版逐项等价。
+`devcontext check --repo pyz2190/sad --base <完整提交号> --head <完整提交号> --color` 将 JSON 报告写入 stdout，逐行正文差异写入 stderr。不通过返回非零。检查目标为 checkout 的 payment.retry。基准决定读取示例清单或独立 checkout 的 .devcontext/rules.json，独立仓还需 testdata/payment 和 .devcontext/cases。工作树和 SQLite 不参与。114 组由 108 组独立矩阵、5 条扩展和 C48 组成，另有 17 项重叠单测。以独立预期为验收基线，不主张与旧版逐项等价。
 
 - 受信基准的既有预期和检查代码不可在规则 PR 内替换。可在 .devcontext/cases/ 下新增独立 JSONL 文件，沿用 [checkout 样例](../.devcontext/cases/checkout.jsonl)。重复编号和修改旧文件均拒绝。生成器只构造输入，不写预期。
 - 购物车越界或 C48 任何交付均为 FAIL。新增命中、结构变化和正文变化为 INCONCLUSIVE，需独立预期和复审。审查者核对变更后可把本次报告的 Binding 设为仓库 Actions 变量 DEVCONTEXT_REVIEW_BINDING 并重新运行。该值只对同一仓库、基准、候选、规则、用例、检查器有效，无法覆盖失败。没有为本次演示设置任何审批变量。
@@ -74,4 +74,4 @@ python experiments/report.py bin/run-02
 |V6|同键重复、冲突、回放隔离、C48 预览后导出，与 Git 反例一致|[反馈](../internal/app/feedback_test.go)、[受保护样例](../testdata/payment/C48.jsonl)|
 |V7|四组逐题对照、失败复盘和双环境冷热压测|[报告与原始样本](results/)|
 
-未执行在线模型的宿主交互、人工审查计时和原型包逐项比对。真实推理仅用于上述本地配对实验。
+本次实验未执行在线模型的宿主交互和人工审查计时。真实推理仅用于上述本地配对实验。
