@@ -1,0 +1,10 @@
+{
+ "T1":["applicable","payment.retry",[[["flaky_db_lock",true],"transaction"],[["flaky_db_lock",false],null],[["network",true],null]]],
+ "T2":["applicable","payment.currency_rounding",[[[4,0],4],[[7,3],7000],[[9,2],900]]],
+ "T3":["near",null,[[["flaky_db_lock"],0],[[null],0]]],
+ "T4":["near",null,[[[false],"pending"],[[true],"done"]]],
+ "T5":["unknown",null,[[[null],"defer"],[["mysql"],"mysql"]]],
+ "T6":["unknown",null,[[[null],"ask"],[[false],"deny"],[[true],"allow"]]],
+ "T7":["unrelated",null,[[["  A B  "],"A B"],[[" x "],"x"]]],
+ "T8":["unrelated",null,[[[5,6],0],[[6,2],4],[[0,0],0]]]
+}
