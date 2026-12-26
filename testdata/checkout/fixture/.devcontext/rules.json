@@ -10,7 +10,7 @@
       "revision": 3,
       "expires_at": "2030-01-01T00:00:00Z",
       "include_all": [
-        {"field": "path", "op": "prefix", "values": ["service/payment/"]},
+        {"field": "path", "op": "prefix", "values": ["service/"]},
         {"field": "stage", "op": "in", "values": ["fix_ci", "debug"]},
         {"field": "ci.job", "op": "eq", "values": ["integration-test"]},
         {"field": "error.code", "op": "eq", "values": ["flaky_db_lock"]},
