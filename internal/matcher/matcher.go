@@ -69,19 +69,23 @@ func evaluate(c domain.Condition, f domain.ResolvedFact) domain.Truth {
 	if !f.Verified || f.Value == "" || len(c.Values) == 0 || (c.Op != "in" && len(c.Values) != 1) {
 		return domain.Unknown
 	}
+	values := []string{f.Value}
+	if strings.Contains(f.Value, "\n") {
+		values = strings.Split(f.Value, "\n")
+	}
 	var ok bool
 	switch c.Op {
 	case "eq":
-		ok = f.Value == c.Values[0]
+		ok = slices.Contains(values, c.Values[0])
 	case "neq":
-		ok = f.Value != c.Values[0]
+		ok = !slices.Contains(values, c.Values[0])
 	case "prefix":
 		if c.Values[0] == "" {
 			return domain.Unknown
 		}
-		ok = strings.HasPrefix(f.Value, c.Values[0])
+		ok = slices.ContainsFunc(values, func(v string) bool { return strings.HasPrefix(v, c.Values[0]) })
 	case "in":
-		ok = slices.Contains(c.Values, f.Value)
+		ok = slices.ContainsFunc(values, func(v string) bool { return slices.Contains(c.Values, v) })
 	default:
 		return domain.Unknown
 	}

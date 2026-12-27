@@ -16,17 +16,27 @@ import (
 // Scene binds a request to independently versioned exports in the operator's
 // trust directory. None of the paths or identity fields come from tool output.
 type Scene struct {
-	home      string
-	ci        providers.CIObservation
-	workspace providers.WorkspaceObservation
-	proof     providers.ProofObservation
+	home       string
+	hasCI      bool
+	hasTestRun bool
+	ci         providers.CIObservation
+	testRun    providers.TestRunObservation
+	workspace  providers.WorkspaceObservation
+	proof      providers.ProofObservation
 }
 
 func ReadScene(home string) (*Scene, error) {
 	s := &Scene{home: home}
 	c := s.sources()
 	var err error
-	if s.ci, err = c.CI.Read(); err != nil {
+	if s.ci, err = c.CI.Read(); err == nil {
+		s.hasCI = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if s.testRun, err = c.TestRun.Read(); err == nil {
+		s.hasTestRun = true
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if s.workspace, err = c.Workspace.Read(); err != nil {
@@ -41,6 +51,7 @@ func ReadScene(home string) (*Scene, error) {
 func (s *Scene) sources() providers.Collector {
 	return providers.Collector{
 		CI:        &providers.CIProvider{File: filepath.Join(s.home, "ci.json")},
+		TestRun:   &providers.TestRunProvider{File: filepath.Join(s.home, "testrun.json")},
 		Workspace: &providers.WorkspaceProvider{File: filepath.Join(s.home, "workspace.json")},
 		Proof:     &providers.ProofProvider{File: filepath.Join(s.home, "proof.json")},
 	}
@@ -49,25 +60,59 @@ func (s *Scene) sources() providers.Collector {
 // Identity supplies only the keys and time limit needed to authorize the run.
 // All values used in matching are read from the collector's persisted heads.
 func (s *Scene) Identity(ref domain.TrustedRef, now time.Time) Local {
-	ci, w, p := s.ci, s.workspace, s.proof
-	if ci.Repo != w.Repo || ci.Operation != w.Operation || ci.Test != w.Test || ci.ObservedAt.After(now) || w.ObservedAt.After(now) {
+	w, p := s.workspace, s.proof
+	if w.ObservedAt.After(now) {
 		return Local{}
 	}
-	expires := ci.ExpiresAt
+	var base Local
+	var expires time.Time
+	if s.hasCI {
+		ci := s.ci
+		if ci.Repo != w.Repo || ci.Operation != w.Operation || ci.Test != w.Test || ci.ObservedAt.After(now) {
+			return Local{}
+		}
+		expires = ci.ExpiresAt
+		base = Local{Repo: ci.Repo, Commit: ref.Commit, FailureRef: ci.FailureRef, FailureRevision: ci.FailureRevision,
+			Run: ci.RunID, Job: ci.JobID, JobAttempt: ci.JobAttempt, Operation: ci.Operation, Test: ci.Test,
+			Stage: w.Stage, Sequence: ci.Sequence, ObservedAt: ci.ObservedAt}
+		if s.hasTestRun {
+			tr := s.testRun
+			if tr.Repo != ci.Repo || tr.Operation != ci.Operation || tr.Test != ci.Test || tr.ObservedAt.After(now) {
+				return Local{}
+			}
+			if tr.ExpiresAt.Before(expires) {
+				expires = tr.ExpiresAt
+			}
+		}
+	} else if s.hasTestRun {
+		tr := s.testRun
+		if tr.Repo != w.Repo || tr.Operation != w.Operation || tr.Test != w.Test || tr.ObservedAt.After(now) {
+			return Local{}
+		}
+		expires = tr.ExpiresAt
+		base = Local{Repo: tr.Repo, Commit: ref.Commit, FailureRef: tr.FailureRef, FailureRevision: tr.FailureRevision,
+			Run: "local", Job: tr.Framework, JobAttempt: "1", Operation: tr.Operation, Test: tr.Test,
+			Stage: w.Stage, Sequence: tr.Sequence, ObservedAt: tr.ObservedAt}
+	} else {
+		// Workspace-only mode: never fabricate CI or exception/traceback facts.
+		expires = w.ExpiresAt
+		base = Local{Repo: w.Repo, Commit: ref.Commit, FailureRef: "workspace-state", FailureRevision: ref.Commit,
+			Run: "workspace", Job: "workspace", JobAttempt: "1", Operation: w.Operation, Test: w.Test,
+			Stage: w.Stage, Sequence: w.Sequence, ObservedAt: w.ObservedAt}
+	}
 	if w.ExpiresAt.Before(expires) {
 		expires = w.ExpiresAt
 	}
 	if p.Sequence != 0 {
-		if p.Repo != ci.Repo || p.Operation != ci.Operation || p.Test != ci.Test || p.ObservedAt.After(now) {
+		if p.Repo != base.Repo || p.Operation != base.Operation || p.Test != base.Test || p.ObservedAt.After(now) {
 			return Local{}
 		}
 		if p.ExpiresAt.After(now) && p.ExpiresAt.Before(expires) {
 			expires = p.ExpiresAt
 		}
 	}
-	return Local{Repo: ci.Repo, Commit: ref.Commit, FailureRef: ci.FailureRef, FailureRevision: ci.FailureRevision,
-		Run: ci.RunID, Job: ci.JobID, JobAttempt: ci.JobAttempt, Operation: ci.Operation, Test: ci.Test,
-		Stage: w.Stage, Sequence: ci.Sequence, ObservedAt: ci.ObservedAt, ExpiresAt: expires}
+	base.ExpiresAt = expires
+	return base
 }
 
 // Track the complete export as well as each individual field. A newer file
@@ -76,10 +121,14 @@ func (s *Scene) stamps() []domain.Fact {
 	makeStamp := func(class domain.FactClass, stream string, seq uint64, data any) domain.Fact {
 		return domain.Fact{Class: class, Field: "snapshot", Stream: stream, Sequence: seq, Value: Hash(data)}
 	}
-	stamps := []domain.Fact{
-		makeStamp(domain.Failure, "ci", s.ci.Sequence, s.ci),
-		makeStamp(domain.Workspace, "workspace", s.workspace.Sequence, s.workspace),
+	var stamps []domain.Fact
+	if s.hasCI {
+		stamps = append(stamps, makeStamp(domain.Failure, "ci", s.ci.Sequence, s.ci))
 	}
+	if s.hasTestRun {
+		stamps = append(stamps, makeStamp(domain.Failure, "test_runner", s.testRun.Sequence, s.testRun))
+	}
+	stamps = append(stamps, makeStamp(domain.Workspace, "workspace", s.workspace.Sequence, s.workspace))
 	if s.proof.Sequence > 0 {
 		stamps = append(stamps, makeStamp(domain.Verification, "proof", s.proof.Sequence, s.proof))
 	}
@@ -128,16 +177,25 @@ func (s *Scene) Collect(ctx context.Context, db *store.Store, run string, scope 
 	if ok, err := s.Current(ctx, db, run); err != nil || !ok {
 		return nil, false, err
 	}
-	if s.ci.Withdrawn || s.workspace.Withdrawn {
+	if (s.hasCI && s.ci.Withdrawn) || (!s.hasCI && s.hasTestRun && s.testRun.Withdrawn) || s.workspace.Withdrawn {
 		return nil, false, nil
 	}
 	facts := []domain.Fact{project}
-	seq := map[string]uint64{"ci": s.ci.Sequence, "workspace": s.workspace.Sequence, "runtime": s.workspace.Sequence, "proof": s.proof.Sequence}
+	seq := map[string]uint64{"workspace": s.workspace.Sequence, "runtime": s.workspace.Sequence, "proof": s.proof.Sequence}
+	if s.hasCI {
+		seq["ci"] = s.ci.Sequence
+	}
+	if s.hasTestRun {
+		seq["test_runner"] = s.testRun.Sequence
+	}
 	for _, f := range result.Facts {
 		if !Known(f.Field) || seq[f.Stream] == 0 || f.Sequence != seq[f.Stream] {
 			continue
 		}
 		if f.Stream == "ci" && f.EvidenceRef != s.ci.FailureRef {
+			return nil, false, nil
+		}
+		if f.Stream == "test_runner" && f.EvidenceRef != s.testRun.FailureRef {
 			return nil, false, nil
 		}
 		facts = append(facts, f)
