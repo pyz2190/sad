@@ -197,6 +197,13 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	}
 	common := builder.Build(scope, at, facts, "")
 	ids := policy.Expand(ctx, common, allowed, e.Recall)
+	var deliveries map[string]store.FactHead
+	if !query {
+		deliveries, err = db.DeliveryHeads(ctx, run, scope)
+		if err != nil {
+			return empty, err
+		}
+	}
 	candidates := make([]policy.Candidate, 0, len(ids))
 	// Only the dependency digest varies between rules within this request.
 	// Share immutable snapshots but never reuse a proof across digests.
@@ -206,7 +213,8 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	response := empty
 	response.Ruleset = set.Digest
 	for _, rule := range allowed {
-		if !ids[rule.ID] && detail != rule.ID {
+		_, wasDelivered := deliveries["delivery/"+rule.ID]
+		if !ids[rule.ID] && !wasDelivered && detail != rule.ID {
 			continue
 		}
 		dep := dependencies[rule.ID]
@@ -223,13 +231,6 @@ func (e Engine) Prepare(ctx context.Context, req domain.PrepareRequest, query bo
 	policy.ResolveConflicts(candidates)
 	requested := make([]policy.Candidate, 0, len(candidates))
 	batch := make([]store.DecisionRecord, 0, len(candidates))
-	var deliveries map[string]store.FactHead
-	if !query {
-		deliveries, err = db.DeliveryHeads(ctx, run, scope)
-		if err != nil {
-			return empty, err
-		}
-	}
 	var invalid []store.FactHead
 	// Keep each request's decision and event index inserts close together
 	// in SQLite. Use a random two-byte prefix and 112 fresh bits per ID.

@@ -24,6 +24,10 @@ type WorkspaceObservation struct {
 	RuntimeDBEngine string    `json:"runtime_db_engine"`
 	Path            string    `json:"path"`
 	Stage           string    `json:"stage"`
+	ChangedPaths    []string  `json:"changed_paths,omitempty"`
+	Clean           bool      `json:"clean,omitempty"`
+	RuntimePython   string    `json:"runtime_python,omitempty"`
+	RuntimeEnv      string    `json:"runtime_env,omitempty"`
 	Sequence        uint64    `json:"sequence"`
 	ObservedAt      time.Time `json:"observed_at"`
 	ExpiresAt       time.Time `json:"expires_at"`
@@ -82,13 +86,20 @@ func validRepoPath(path string) bool {
 }
 
 func (o WorkspaceObservation) facts(scope domain.Scope) []domain.Fact {
+	changed := canonicalPathList(o.ChangedPaths)
+	if changed == "" && o.Clean && !o.Withdrawn {
+		changed = "__clean__"
+	}
 	fields := []struct {
 		field  string
 		stream string
 		value  string
 	}{
 		{"runtime.db_engine", "runtime", o.RuntimeDBEngine},
+		{"runtime.python", "runtime", o.RuntimePython},
+		{"runtime.env", "runtime", o.RuntimeEnv},
 		{"path", "workspace", o.Path},
+		{"changed_paths", "workspace", changed},
 		{"stage", "workspace", o.Stage},
 	}
 	facts := make([]domain.Fact, 0, len(fields))

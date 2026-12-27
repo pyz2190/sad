@@ -1,19 +1,20 @@
 {
-  "name": "devcontext-dsh",
-  "version": "0.1.0",
+  "name": "dsh-plugin-devcontext",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
-    "format": "prettier --write --single-quote --no-semi src test"
+    "format": "prettier --write --single-quote --no-semi src test",
+    "prepack": "npm run build"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4 || 0.3.0-rc.5",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.4 || 0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4 || 0.3.0-rc.5"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
@@ -24,5 +25,21 @@
     "@types/node": "24.10.0",
     "typescript": "5.9.3",
     "prettier": "3.6.2"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/bridge.js",
+    "dist/parser.js",
+    "dist/history.js",
+    "desktop.mjs",
+    "cordis.patch.yml",
+    "config.example.json"
+  ],
+  "description": "DevContext project-scoped suggestions for DeepSeek Harness",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "listedByDefault": true
+    }
   }
 }

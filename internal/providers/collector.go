@@ -34,6 +34,7 @@ type Collector struct {
 	Git       *GitProvider
 	Workspace *WorkspaceProvider
 	CI        *CIProvider
+	TestRun   *TestRunProvider
 	Proof     *ProofProvider
 	Now       func() time.Time
 }
@@ -70,6 +71,16 @@ func (c *Collector) CollectWithMarkers(ctx context.Context, runID string, scope 
 
 	if c.CI != nil {
 		observation, err := c.CI.Read()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Collection{}, err
+		}
+		if err == nil && observation.matches(scope) {
+			resolved = observation.scopeFor(resolved)
+			facts = append(facts, observation.facts(resolved)...)
+		}
+	}
+	if c.TestRun != nil {
+		observation, err := c.TestRun.Read()
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return Collection{}, err
 		}

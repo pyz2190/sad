@@ -49,15 +49,21 @@ func Related(r domain.Rule, s domain.Snapshot) bool {
 				continue
 			}
 			switch c.Field {
-			case "path", "error.code", "stack_tag":
-				if slices.Contains(c.Values, f.Value) || (c.Op == "prefix" && len(c.Values) == 1 && strings.HasPrefix(f.Value, c.Values[0])) {
-					return true
+			case "path", "changed_paths", "traceback.path", "error.code", "stack_tag", "error.type", "error.signature", "test.node", "test.framework":
+				values := []string{f.Value}
+				if strings.Contains(f.Value, "\n") {
+					values = strings.Split(f.Value, "\n")
+				}
+				for _, v := range values {
+					if slices.Contains(c.Values, v) || (c.Op == "prefix" && len(c.Values) == 1 && strings.HasPrefix(v, c.Values[0])) {
+						return true
+					}
 				}
 			}
 		}
 	}
 	// Lexical fallback uses only authorized, structured error keywords.
-	for _, name := range []string{"error.code", "stack_tag"} {
+	for _, name := range []string{"error.code", "stack_tag", "error.type", "error.signature", "test.node"} {
 		if f := s.Fields[name]; f.Verified && len(f.Value) >= 4 && strings.Contains(strings.ToLower(r.ID+" "+r.Hint), strings.ToLower(f.Value)) {
 			return true
 		}

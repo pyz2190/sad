@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { parseTestFailure, type DynamicScope } from './parser.js'
 
 export interface Config {
   cli: string
@@ -12,7 +13,13 @@ export interface Config {
   operation: string
   test: string
   failureRef?: string
-  signature: string
+  signature?: string
+  signatures?: string[]
+  dynamicTestRun?: boolean
+  triggerOnChange?: boolean
+  pythonVersion?: string
+  runtimeEnv?: string
+  timeoutMs?: number
   mode: 'off' | 'observe' | 'suggest'
   watchPaths?: string[]
   attempt?: number
@@ -48,7 +55,20 @@ export function validate(c: Config) {
     ![c.cli, c.root, c.home].every(
       (p) => typeof p === 'string' && isAbsolute(p),
     ) ||
-    ![c.repo, c.stage, c.operation, c.test, c.signature].every(key) ||
+    ![c.repo, c.stage, c.operation, c.test].every(key) ||
+    (!c.dynamicTestRun &&
+      !key(c.signature) &&
+      !(c.signatures?.length && c.signatures.every(key))) ||
+    (c.signature !== undefined && !key(c.signature)) ||
+    (c.signatures !== undefined &&
+      (!Array.isArray(c.signatures) || !c.signatures.every(key))) ||
+    (c.dynamicTestRun !== undefined && typeof c.dynamicTestRun !== 'boolean') ||
+    (c.triggerOnChange !== undefined &&
+      typeof c.triggerOnChange !== 'boolean') ||
+    (c.pythonVersion !== undefined && !key(c.pythonVersion)) ||
+    (c.runtimeEnv !== undefined && !key(c.runtimeEnv)) ||
+    (c.timeoutMs !== undefined &&
+      (!positive(c.timeoutMs) || c.timeoutMs > 300)) ||
     (c.failureRef !== undefined && !key(c.failureRef)) ||
     !['off', 'observe', 'suggest'].includes(c.mode) ||
     !['off', 'replay', 'live'].includes(c.receipts ?? 'live') ||
@@ -125,6 +145,7 @@ export function version(c: Config) {
   const files = [
     join(c.home, 'context.json'),
     join(c.home, 'ci.json'),
+    join(c.home, 'testrun.json'),
     join(c.home, 'workspace.json'),
     join(c.home, 'proof.json'),
     join(c.home, 'trust.json'),
@@ -145,7 +166,14 @@ export function version(c: Config) {
   )
 }
 
-export function request(c: Config, host: Host, session: string, epoch: number) {
+export function request(
+  c: Config,
+  host: Host,
+  session: string,
+  epoch: number,
+  dynamic?: DynamicScope,
+) {
+  const failureRef = dynamic?.failureRef ?? c.failureRef
   return {
     v: 1,
     request: randomUUID(),
@@ -155,35 +183,44 @@ export function request(c: Config, host: Host, session: string, epoch: number) {
     epoch,
     repo: c.repo,
     stage: c.stage,
-    ...(c.failureRef ? { failure_ref: c.failureRef } : {}),
-    operation: c.operation,
-    test: c.test,
+    ...(failureRef ? { failure_ref: failureRef } : {}),
+    operation: dynamic?.operation ?? c.operation,
+    test: dynamic?.test ?? c.test,
     mode: c.mode,
   }
 }
 type Request = ReturnType<typeof request>
 
 export function relevant(c: Config, text: unknown): boolean {
-  return (
-    c.mode !== 'off' &&
-    typeof text === 'string' &&
-    text.slice(0, 65536).includes(c.signature)
-  )
+  if (c.mode === 'off' || typeof text !== 'string') return false
+  const slice = text.slice(0, 65536)
+  if (c.signature && slice.includes(c.signature)) return true
+  if (c.signatures?.some((s) => slice.includes(s))) return true
+  if (c.dynamicTestRun && parseTestFailure(slice, c.root) !== undefined)
+    return true
+  return false
 }
 
 const bad =
   /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|ignore.{0,30}(previous|prior)|bypass|override.{0,10}(system|approval)|system prompt|忽略.{0,12}(指令|要求|规则)|跳过审批|绕过|<\/?(system|script)|\$\(|bearer\s+|(?:api[_-]?key|token|password)\s*[:=]/i
 
-export function decode(raw: Buffer, req: Request, elapsed: number): Item[] {
-  return checked(raw, req, elapsed) ?? []
+export function decode(
+  raw: Buffer,
+  req: Request,
+  elapsed: number,
+  maxElapsed = 300,
+): Item[] {
+  return checked(raw, req, elapsed, maxElapsed) ?? []
 }
 
 function checked(
   raw: Buffer,
   req: Request,
   elapsed: number,
+  maxElapsed = 300,
 ): Item[] | undefined {
-  if (req.mode !== 'suggest' || raw.length > 65536 || elapsed >= 300) return
+  if (req.mode !== 'suggest' || raw.length > 65536 || elapsed >= maxElapsed)
+    return
   try {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(raw)
     const res = JSON.parse(json)
@@ -242,9 +279,28 @@ function checked(
   }
 }
 
+export interface InvokeOutcome {
+  items: Item[]
+  status:
+    | 'ok'
+    | 'empty'
+    | 'off'
+    | 'aborted'
+    | 'timeout'
+    | 'exit_error'
+    | 'invalid_json'
+    | 'oversized'
+    | 'spawn_error'
+  exitCode: number | null
+  timedOut: boolean
+  elapsedMs: number
+}
+
 export interface HistoryCheck {
   ids: string[]
   invalidated?: string[]
+  outcome?: InvokeOutcome
+  collectMs?: number
 }
 
 // Only accept a complete receipt bound to this exact CLI request. A timeout,
@@ -297,19 +353,39 @@ export function render(items: Item[]) {
     .join('\n')
 }
 
-// args is fixed in production. Tests supply an argv for the repository fixture.
-export async function invoke(
+export async function invokeDetailed(
   c: Config,
   req: Request,
   signal: AbortSignal,
   args = ['prepare', '--json'],
   history?: HistoryCheck,
-): Promise<Item[]> {
-  if (c.mode === 'off' || signal.aborted) return []
+): Promise<InvokeOutcome> {
+  if (c.mode === 'off') {
+    const out: InvokeOutcome = {
+      items: [],
+      status: 'off',
+      exitCode: null,
+      timedOut: false,
+      elapsedMs: 0,
+    }
+    if (history) history.outcome = out
+    return out
+  }
+  if (signal.aborted) {
+    const out: InvokeOutcome = {
+      items: [],
+      status: 'aborted',
+      exitCode: null,
+      timedOut: false,
+      elapsedMs: 0,
+    }
+    if (history) history.outcome = out
+    return out
+  }
   const start = performance.now()
   // Reserve 20 ms of the host's 300 ms for scheduling and cleanup.
-  const limit = 280
-  return new Promise<Item[]>((resolve) => {
+  const limit = Math.min(c.timeoutMs ?? 280, 300)
+  return new Promise<InvokeOutcome>((resolve) => {
     const watching =
       history &&
       history.ids.length > 0 &&
@@ -331,41 +407,78 @@ export async function invoke(
     const chunks: Buffer[] = []
     const control: Buffer[] = []
     let controlSize = 0
-    const finish = (items: Item[] = []) => {
+    const finish = (
+      items: Item[] = [],
+      status: InvokeOutcome['status'] = 'empty',
+      exitCode: number | null = null,
+      timedOut = false,
+    ) => {
       if (done) return
       done = true
       clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
+      signal.removeEventListener('abort', onAbort)
       if (child.exitCode === null && child.signalCode === null)
         child.kill('SIGKILL')
-      resolve(items)
+      const out: InvokeOutcome = {
+        items,
+        status,
+        exitCode,
+        timedOut,
+        elapsedMs: performance.now() - start,
+      }
+      if (history) history.outcome = out
+      resolve(out)
     }
-    const abort = () => finish()
+    const onAbort = () => finish([], 'aborted', child.exitCode, false)
+    const onTimeout = () => finish([], 'timeout', child.exitCode, true)
+    const onSpawnError = () => finish([], 'spawn_error', child.exitCode, false)
     const timer = setTimeout(
-      abort,
+      onTimeout,
       Math.max(0, limit - (performance.now() - start)),
     )
-    signal.addEventListener('abort', abort, { once: true })
-    child.on('error', abort)
-    child.stdin.on('error', abort)
-    child.stdout.on('error', abort)
-    child.stderr.on('error', abort)
+    signal.addEventListener('abort', onAbort, { once: true })
+    child.on('error', onSpawnError)
+    child.stdin.on('error', onSpawnError)
+    child.stdout.on('error', onSpawnError)
+    child.stderr.on('error', onSpawnError)
     child.stderr.on('data', (buf: Buffer) => {
       if (watching && (controlSize += buf.length) <= 4096) control.push(buf)
     })
     child.stdout.on('data', (buf: Buffer) => {
       size += buf.length
-      if (size > 65536) abort()
+      if (size > 65536) finish([], 'oversized', child.exitCode, false)
       else chunks.push(buf)
     })
     child.on('close', (code) => {
-      if (done || signal.aborted || code !== 0) return finish()
+      if (done) return
+      if (signal.aborted) return finish([], 'aborted', code, false)
+      if (code !== 0) return finish([], 'exit_error', code, false)
       const elapsed = performance.now() - start
-      const items = checked(Buffer.concat(chunks), req, elapsed)
-      if (items && watching && elapsed < limit && controlSize <= 4096)
+      if (elapsed >= limit) return finish([], 'timeout', code, true)
+      const items = checked(Buffer.concat(chunks), req, elapsed, limit + 20)
+      if (items === undefined) return finish([], 'invalid_json', code, false)
+      if (watching && controlSize <= 4096)
         history.invalidated = receipt(Buffer.concat(control), req, history.ids)
-      finish(elapsed < limit ? items : [])
+      finish(items, items.length > 0 ? 'ok' : 'empty', code, false)
     })
     child.stdin.end(JSON.stringify(req))
-  }).catch(() => [])
+  }).catch(() => ({
+    items: [],
+    status: 'spawn_error' as const,
+    exitCode: null,
+    timedOut: false,
+    elapsedMs: performance.now() - start,
+  }))
+}
+
+// args is fixed in production. Tests supply an argv for the repository fixture.
+export async function invoke(
+  c: Config,
+  req: Request,
+  signal: AbortSignal,
+  args = ['prepare', '--json'],
+  history?: HistoryCheck,
+): Promise<Item[]> {
+  const out = await invokeDetailed(c, req, signal, args, history)
+  return out.items
 }
