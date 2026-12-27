@@ -19,6 +19,12 @@ DEVCONTEXT_TEST_CLI=/opt/devcontext/bin/devcontext npm test
 
 Windows PowerShell 可先设置 `$env:DEVCONTEXT_TEST_CLI` 再执行 `npm test`。如果 Git for Windows 的启动器耗时较高，可在当前测试进程中将受信安装目录下的 `mingw64/bin` 放在 PATH 前面。本次联调用了该方式。未设置二进制路径时，测试会明确跳过真实进程项。
 
+## 桌面插件包
+
+在本目录运行 `npm ci --ignore-scripts` 和 `npm pack`，即可生成 `dsh-plugin-devcontext` 安装包。在 DSH 桌面配置中登记本地包，并通过环境变量 `DEVCONTEXT_DSH_ADAPTER` 或 Cordis 插件参数 `adapter` 指向仓库外的配置文件绝对路径。未配置时插件保持关闭。只有本机工作目录与绑定项目根目录一致时才处理工具结果。授权文件、状态目录和 Go CLI 由本地操作员管理，不包含在包内。
+
+默认保留签名匹配模式。使用本地测试采集时，为项目分配独立的私有状态目录，使用集成了本地测试源的 CLI 并开启 `collect`。在插件配置中启用 `dynamicTestRun` 即可解析 Python、pytest、unittest 和 Go 测试失败。可选的 `triggerOnChange` 从绑定项目的 Git 工作区读取受跟踪文件的变化。只有明确恢复干净才报告清空，采集失败跳过。两种采集都不提供 CI 身份。采集与推荐共用最多 300 ms 的等待预算。
+
 ## 接入 Cordis
 
 把 [config.example.json](config.example.json) 复制到仓库之外，配置受信二进制、固定项目根目录、私有状态目录和本次测试标识。先由本地授权流程准备 trust.json、context.json 并同步规则。使用采集模式时，在 context.json 设置 `"collect": true`，在同一受信目录准备 ci.json、workspace.json 和可选的 proof.json。插件跟踪这些文件的版本，工作区变化时无须重写 CI 材料。对单个项目的 DSH Context 注册插件，切换项目时卸载并重新绑定。不要从当前仓库加载插件路径或授权配置。
