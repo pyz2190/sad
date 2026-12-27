@@ -50,6 +50,8 @@ func TestRevisionGate(t *testing.T) {
 	raw := fixture(t, "testdata/checkout/fixture/.devcontext/rules.json")
 	put(t, root, path, raw)
 	put(t, root, "internal/evaluation/check.go", "trusted")
+	put(t, root, "internal/builder/scene.go", "original")
+	put(t, root, "internal/policy/old.go", "obsolete")
 	base := commit()
 	checker := evaluation.Checker{Root: root}
 	check := func(t *testing.T, head string, invalid bool) evaluation.Result {
@@ -133,8 +135,33 @@ func TestRevisionGate(t *testing.T) {
 			t.Fatal("order changed semantics")
 		}
 	})
+	t.Run("runtime maintenance keeps the baseline suite", func(t *testing.T) {
+		runGit(t, root, "reset", "--hard", base)
+		put(t, root, "internal/builder/scene.go", "updated")
+		put(t, root, "internal/matcher/paths.go", "added")
+		runGit(t, root, "rm", "internal/policy/old.go")
+		put(t, root, "adapters/dsh/src/index.ts", "adapter")
+		r := check(t, commit(), false)
+		if !r.Passed() || r.ProtectedCases != 114 || len(r.Comparisons) != 114 || len(r.Changes) != 0 {
+			t.Fatalf("unexpected maintenance comparison: %s, %d cases", r.L1, len(r.Comparisons))
+		}
+	})
+	t.Run("no runtime edits alongside rule or case changes", func(t *testing.T) {
+		for file, text := range map[string]string{
+			path:                            strings.Replace(raw, "retry only the transaction", "retry the whole job", 1),
+			".devcontext/cases/extra.jsonl": `{"case":"new-case","fixture":"payment_valid","given":{"stage":"fix_ci"},"expected_action":"apply"}`,
+		} {
+			runGit(t, root, "reset", "--hard", base)
+			put(t, root, "internal/builder/scene.go", "updated")
+			put(t, root, file, text)
+			check(t, commit(), true)
+		}
+	})
 	t.Run("tampering", func(t *testing.T) {
 		check(t, candidate("internal/evaluation/check.go", "replace"), true)
+		check(t, candidate(".github/workflows/other.yml", "workflow"), true)
+		check(t, candidate("internal/policy/data.json", "{}"), true)
+		check(t, candidate("contracts/v1/prepare.request.json", "{}"), true)
 		runGit(t, root, "reset", "--hard", base)
 		runGit(t, root, "rm", extras)
 		check(t, commit(), true)

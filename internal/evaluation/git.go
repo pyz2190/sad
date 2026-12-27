@@ -88,8 +88,13 @@ func (v view) read(t tree, path string) ([]byte, error) {
 	return v.git("cat-file", "blob", id)
 }
 
-func protected(path string) bool {
-	for _, prefix := range []string{"internal/evaluation/", "internal/builder/", "internal/matcher/", "internal/policy/", "internal/domain/", "internal/store/", "internal/gate/", "cmd/devcontext/", "testdata/payment/", "testdata/checkout/", "contracts/v1/", ".github/workflows/", ".github/actions/"} {
+func protected(path string, allowRuntime bool) bool {
+	for _, prefix := range []string{"internal/builder/", "internal/matcher/", "internal/policy/"} {
+		if strings.HasPrefix(path, prefix) {
+			return !allowRuntime || !strings.HasSuffix(path, ".go")
+		}
+	}
+	for _, prefix := range []string{"internal/evaluation/", "internal/domain/", "internal/store/", "internal/gate/", "cmd/devcontext/", "testdata/payment/", "testdata/checkout/", "contracts/v1/", ".github/workflows/", ".github/actions/"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}
@@ -102,8 +107,24 @@ func protected(path string) bool {
 }
 
 func validateTrees(base, head tree, path string) error {
+	// Pure runtime maintenance still runs the full suite with the base checker.
+	// Keep rules and all new case inputs separate from runtime edits.
+	unchangedInputs := base[path] == head[path]
+	for name, obj := range head {
+		if extra.MatchString(name) && base[name] != obj {
+			unchangedInputs = false
+			break
+		}
+	}
+	regularOrAbsent := func(obj string) bool {
+		return obj == "" || strings.HasPrefix(obj, "100644 blob ")
+	}
+	restricted := func(name string) bool {
+		allowRuntime := unchangedInputs && regularOrAbsent(base[name]) && regularOrAbsent(head[name])
+		return protected(name, allowRuntime) || strings.HasPrefix(name, ".devcontext/")
+	}
 	for name, obj := range base {
-		if name != path && (protected(name) || strings.HasPrefix(name, ".devcontext/")) && head[name] != obj {
+		if name != path && head[name] != obj && restricted(name) {
 			return fmt.Errorf("protected input changed: %q", name)
 		}
 	}
@@ -111,7 +132,7 @@ func validateTrees(base, head tree, path string) error {
 		if _, exists := base[name]; exists || name == path || extra.MatchString(name) {
 			continue
 		}
-		if protected(name) || strings.HasPrefix(name, ".devcontext/") {
+		if restricted(name) {
 			return fmt.Errorf("unexpected protected input: %q", name)
 		}
 	}
